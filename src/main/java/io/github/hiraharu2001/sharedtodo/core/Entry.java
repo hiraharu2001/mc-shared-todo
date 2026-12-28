@@ -5,11 +5,19 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** ja: プレイヤー間で突き合わせる最小単位。版番号が大きいほうを採用する。 */
-public sealed interface Entry permits TodoItem, Member {
+public sealed interface Entry permits TodoItem, NotePart, Member {
 	Pattern ITEM_LINE = Pattern.compile("([☐▶☑✕])([^‹›]*)‹([1-9a-z][0-9a-z]{4})\\.([0-9a-z]{1,5})\\.([0-9a-z]{1,8})(?:\\.(\\w{1,16}(?:,\\w{1,16})*))?›");
 	Pattern MEMBER_LINE = Pattern.compile("‹([+-])(\\w{1,16})\\.([0-9a-z]{1,5})›");
 
+	Pattern NOTE_LINE = Pattern.compile("✎ ([^‹›]*) ‹([1-9a-z][0-9a-z]{4})\\.([0-9a-z]{1,5})\\.([0-9a-z]{1,4})\\.(\\d)/(\\d)›");
+
 	static Entry decode(String line) {
+		Matcher note = NOTE_LINE.matcher(line);
+		if (note.matches()) {
+			NotePart part = new NotePart(note.group(2), Integer.parseInt(note.group(3), 36), Integer.parseInt(note.group(4), 36),
+					Integer.parseInt(note.group(5)), Integer.parseInt(note.group(6)), NotePart.fromLine(note.group(1)));
+			return part.isValid() ? part : null;
+		}
 		Matcher item = ITEM_LINE.matcher(line);
 		if (item.matches()) {
 			return new TodoItem(item.group(3), Integer.parseInt(item.group(4), 36), Long.parseLong(item.group(5), 36),

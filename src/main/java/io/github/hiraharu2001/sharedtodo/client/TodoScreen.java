@@ -156,8 +156,9 @@ final class TodoScreen extends PanelScreen {
 	private ItemRow rowFor(TodoItem item, Map<String, ItemRow> next) {
 		ItemRow row = itemRows.get(item.id());
 		boolean edit = item.id().equals(editing);
-		if (row == null || edit != (row.editor != null) || !edit && !row.item.equals(item)) {
-			row = new ItemRow(item, edit);
+		String note = session.board().note(item.id());
+		if (row == null || edit != (row.editor != null) || !edit && !(row.item.equals(item) && row.noteText.equals(note))) {
+			row = new ItemRow(item, note, edit);
 		}
 		next.put(item.id(), row);
 		return row;
@@ -261,21 +262,25 @@ final class TodoScreen extends PanelScreen {
 		private static final int CHECKBOX = 17;
 		private static final int DELETE_SIZE = 14;
 		private static final int DOING_SIZE = 16;
+		private static final int NOTE_SIZE = 16;
 		private static final int FACES_WIDTH = PlayerFaces.rowWidth(FACE);
 		private static final int TEXT_LEFT = CHECKBOX + 6;
-		private static final int TEXT_WIDTH = CONTENT_WIDTH - 8 - TEXT_LEFT - DOING_SIZE - FACES_WIDTH - DELETE_SIZE - 18;
+		private static final int TEXT_WIDTH = CONTENT_WIDTH - 8 - TEXT_LEFT - DOING_SIZE - NOTE_SIZE - FACES_WIDTH - DELETE_SIZE - 20;
 
 		private final TodoItem item;
+		private final String noteText;
 		private final IconButton checkbox;
 		private final @Nullable EditBox editor;
 		private final AbstractWidget body;
 		private final DoingButton doing;
+		private final NoteButton note;
 		private final AssigneesButton assignees;
 		private final IconButton delete;
 
-		ItemRow(TodoItem item, boolean edit) {
+		ItemRow(TodoItem item, String noteText, boolean edit) {
 			super(item.id(), Math.max(1, edit ? 1 : lines(item).size()) * LINE + 12);
 			this.item = item;
+			this.noteText = noteText;
 			checkbox = add(new IconButton(CHECKBOX, CHECKBOX, false, () -> item.isDone() ? CHECKED : UNCHECKED,
 					Component.translatable(item.isDone() ? "shared-todo.item.reopen" : "shared-todo.item.finish", item.text()),
 					() -> session.toggleDone(item.id())));
@@ -290,6 +295,7 @@ final class TodoScreen extends PanelScreen {
 			}
 			doing = add(new DoingButton(item));
 			doing.setVisible(!item.isDone());
+			note = add(new NoteButton(item, noteText));
 			assignees = add(new AssigneesButton(item));
 			delete = add(new IconButton(DELETE_SIZE, DELETE_SIZE, false, () -> DELETE,
 					Component.translatable("shared-todo.item.delete", item.text()), () -> session.delete(item.id())));
@@ -317,10 +323,14 @@ final class TodoScreen extends PanelScreen {
 			place(body, getX() + TEXT_LEFT, middle - body.getHeight() / 2, graphics);
 			// ja: 置き場所は毎回決める。描かないだけでも、キーボードでの移動先としては生きている。
 			assignees.setPosition(right - DELETE_SIZE - 2 - 6 - FACES_WIDTH, middle - FACE / 2);
-			doing.setPosition(assignees.getX() - 4 - DOING_SIZE, middle - DOING_SIZE / 2);
+			note.setPosition(assignees.getX() - 4 - NOTE_SIZE, middle - NOTE_SIZE / 2);
+			doing.setPosition(note.getX() - 2 - DOING_SIZE, middle - DOING_SIZE / 2);
 			delete.setPosition(right - DELETE_SIZE - 2, middle - DELETE_SIZE / 2);
 			if (active || item.isDoing()) {
 				doing.extractRenderState(graphics);
+			}
+			if (active || !noteText.isEmpty()) {
+				note.extractRenderState(graphics);
 			}
 			if (active || !item.assignees().isEmpty()) {
 				assignees.extractRenderState(graphics);
@@ -379,6 +389,37 @@ final class TodoScreen extends PanelScreen {
 		@Override
 		protected void extractContents(GuiGraphicsExtractor graphics) {
 			DoingIcon.extract(graphics, item.isDoing(), getX(), getY(), width, isHighlighted() || item.isDoing() ? WHITE : 0x90FFFFFF);
+		}
+
+		@Override
+		protected void updateWidgetNarration(NarrationElementOutput output) {
+			defaultButtonNarrationText(output);
+		}
+	}
+
+	private final class NoteButton extends AbstractButton {
+		private static final Identifier BOOK = Identifier.withDefaultNamespace("textures/item/writable_book.png");
+
+		private final TodoItem item;
+		private final boolean empty;
+
+		NoteButton(TodoItem item, String note) {
+			super(0, 0, ItemRow.NOTE_SIZE, ItemRow.NOTE_SIZE,
+					Component.translatable(note.isEmpty() ? "shared-todo.note.add" : "shared-todo.note.open", item.text()));
+			this.item = item;
+			this.empty = note.isEmpty();
+			setTooltip(Tooltip.create(empty ? Component.translatable("shared-todo.note.add.hint") : Component.literal(note)));
+		}
+
+		@Override
+		public void onPress(InputWithModifiers event) {
+			minecraft.gui.setScreen(new NoteScreen(TodoScreen.this, session, item.id()));
+		}
+
+		@Override
+		protected void extractContents(GuiGraphicsExtractor graphics) {
+			graphics.blit(GuiPipeline.TEXTURED, BOOK, getX(), getY(), 0, 0, width, height, 16, 16, 16, 16,
+					isHighlighted() || !empty ? WHITE : 0x90FFFFFF);
 		}
 
 		@Override

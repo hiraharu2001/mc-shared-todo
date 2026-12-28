@@ -16,7 +16,9 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
@@ -26,6 +28,8 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class SharedTodoGameTest implements FabricClientGameTest {
+	private static final String LINK = "https://ja.minecraft.wiki/w/%E9%9A%8E%E6%AE%B5";
+	private static final String LONG_NOTE = "掘る場所の候補\n" + LINK + "?a=@b#c\n" + "Y -59 あたりを、溶岩に気を付けて掘る。".repeat(10);
 	private static final int PORT = 25599;
 	private static final int FILTER_PORT = 25598;
 	private static final int OTHER_PLAYER_TIMEOUT = 20 * 180;
@@ -81,6 +85,8 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			check(context.computeOnClient(minecraft -> !session().board().item(id("拠点に屋根を付ける")).assignees().contains("Kai")), "担当から外れない");
 			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 			context.waitForScreen(TodoScreen.class);
+
+			note(context);
 
 			// ja: Esc は編集だけを取り消し、画面は閉じない。
 			clickText(context, "ダイヤを掘る（Y -59）");
@@ -138,6 +144,38 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 		}
 	}
 
+	private static void note(ClientGameTestContext context) {
+		String item = "拠点に屋根を付ける";
+		clickWidget(context, widget -> widget.getMessage().equals(Component.translatable("shared-todo.note.add", item)));
+		context.waitForScreen(NoteScreen.class);
+		context.getInput().typeChars("屋根の形はこれを参考にする");
+		context.getInput().pressKey(InputConstants.KEY_RETURN);
+		context.getInput().typeChars(LINK + " （階段の並べ方）");
+		context.waitTicks(3);
+		context.takeScreenshot("solo-note-edit");
+		context.clickScreenButton("shared-todo.note.save");
+		context.waitTicks(3);
+		context.takeScreenshot("solo-note");
+		check(context.computeOnClient(minecraft -> session().board().note(id(item))).equals("屋根の形はこれを参考にする\n" + LINK + " （階段の並べ方）"), "メモが保存されない");
+
+		// ja: 2 行目の先頭にある URL を押すと、バニラの確認画面が開く。
+		double[] link = context.computeOnClient(minecraft -> {
+			PanelScreen.Row row = rows(minecraft).findFirst().orElseThrow();
+			return new double[] {row.getX() + 20, row.getY() + 4 + 9 + 4};
+		});
+		click(context, link[0], link[1]);
+		context.waitForScreen(ConfirmLinkScreen.class);
+		context.waitTicks(3);
+		context.takeScreenshot("solo-note-link");
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+		context.waitForScreen(NoteScreen.class);
+		context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+		context.waitForScreen(TodoScreen.class);
+		hover(context, widget -> widget.getMessage().equals(Component.translatable("shared-todo.note.open", item)));
+		context.waitTicks(3);
+		context.takeScreenshot("solo-note-hover");
+	}
+
 	private static void host(ClientGameTestContext context) {
 		AtomicInteger dropped = new AtomicInteger();
 		HttpServer filter = startFilter(dropped);
@@ -184,6 +222,7 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			context.runOnClient(minecraft -> {
 				session().toggleAssignee(id("ダイヤを掘る"), "Host");
 				session().toggleAssignee(id("ダイヤを掘る"), "Guest");
+				session().setNote(id("ダイヤを掘る"), LONG_NOTE);
 			});
 			waitUntil(context, session -> session.board().items(TodoItem.State.DONE).stream().anyMatch(item -> item.text().equals("拠点に屋根を付ける")));
 			waitUntil(context, session -> session.board().items(TodoItem.State.DOING).stream().anyMatch(item -> item.assignees().equals(List.of("Guest"))));
@@ -219,6 +258,7 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 		context.clickScreenButton("shared-todo.invite.accept");
 		waitUntil(context, session -> open(session).contains("ダイヤを掘る"));
 		waitUntil(context, session -> session.board().item(id("ダイヤを掘る")).assignees().equals(List.of("Guest", "Host")));
+		waitUntil(context, session -> session.board().note(id("ダイヤを掘る")).equals(LONG_NOTE));
 		context.runOnClient(minecraft -> {
 			session().toggleDone(id("拠点に屋根を付ける"));
 			session().toggleDoing(id("羊を連れてくる"));
@@ -275,10 +315,14 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 	}
 
 	private static void click(ClientGameTestContext context, double guiX, double guiY) {
+		moveTo(context, guiX, guiY);
+		context.getInput().pressMouse(1);
+	}
+
+	private static void moveTo(ClientGameTestContext context, double guiX, double guiY) {
 		double scale = context.computeOnClient(minecraft -> (double) minecraft.getWindow().getScreenWidth() / minecraft.getWindow().getGuiScaledWidth());
 		context.getInput().setCursorPos(guiX * scale, guiY * scale);
 		context.waitTick();
-		context.getInput().pressMouse(1);
 	}
 
 	/** ja: clickScreenButton は一覧の行に入っているボタンを探さない。 */
@@ -292,16 +336,25 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 		clickWidget(context, widget -> widget.getMessage().equals(label));
 	}
 
-	private static void clickWidget(ClientGameTestContext context, Predicate<AbstractWidget> target) {
-		double[] center = context.computeOnClient(minecraft -> minecraft.gui.screen().children().stream()
+	private static Stream<PanelScreen.Row> rows(Minecraft minecraft) {
+		return minecraft.gui.screen().children().stream()
 				.filter(PanelScreen.RowList.class::isInstance)
-				.flatMap(list -> ((PanelScreen.RowList) list).children().stream())
+				.flatMap(list -> ((PanelScreen.RowList) list).children().stream());
+	}
+
+	private static void clickWidget(ClientGameTestContext context, Predicate<AbstractWidget> target) {
+		hover(context, target);
+		context.getInput().pressMouse(1);
+	}
+
+	private static void hover(ClientGameTestContext context, Predicate<AbstractWidget> target) {
+		double[] center = context.computeOnClient(minecraft -> rows(minecraft)
 				.flatMap(row -> row.children().stream())
 				.map(AbstractWidget.class::cast)
 				.filter(target)
 				.map(widget -> new double[] {widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0})
 				.findFirst().orElseThrow());
-		click(context, center[0], center[1]);
+		moveTo(context, center[0], center[1]);
 	}
 
 	private static ShareSession session() {
