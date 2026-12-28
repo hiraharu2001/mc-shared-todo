@@ -63,3 +63,5 @@ JDK は Nix の devShell で入る（`direnv allow` か `nix develop`）。
 | `./gradlew runShareGameTest` | 専用サーバーと 2 つのクライアントを起動し、招待から共有の解除までを通す試験 |
 
 画面の試験が撮ったスクリーンショットは `build/run/*/screenshots/` に残る。`runShareGameTest` は、試験用サーバーのために Minecraft の EULA へ同意する設定（`build.gradle` の `eula = true`）を使う。
+
+版は `gradle.properties` の `version` で決める。版を上げた変更を main に取り込んだら、そのコミットに注釈付きのタグ `v<version>` を付けて push する。メッセージには、変わったことと、前の版と同期できるかを書く。
