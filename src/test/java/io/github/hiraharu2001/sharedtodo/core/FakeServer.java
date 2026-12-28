@@ -6,11 +6,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /** ja: /msg を届けるだけのサーバー。バニラと同じ基準で、連投と長文を失敗にする。 */
 final class FakeServer {
 	final Map<String, Player> online = new TreeMap<>();
 	final List<String> log = new ArrayList<>();
+	/** ja: Realms のフィルター。true を返した通信文は相手に届かず、送り手にだけ知らされる。 */
+	Predicate<String> filter = message -> false;
+	/** ja: 一部だけを伏せ字にして届ける。送り手には知らされない。 */
+	UnaryOperator<String> mask = message -> message;
 	private final Map<String, Integer> spam = new HashMap<>();
 	private final List<Runnable> inFlight = new ArrayList<>();
 
@@ -74,10 +80,26 @@ final class FakeServer {
 			throw new AssertionError(from + " was kicked for spam");
 		}
 		log.add(from + ">" + to + " " + message);
+		boolean filtered = filter.test(message);
 		inFlight.add(() -> {
+			Player sender = online.get(from);
+			if (sender != null && sender.session != null) {
+				sender.session.onEcho(message);
+				if (filtered) {
+					sender.session.onFiltered();
+				}
+			}
+			if (filtered) {
+				return;
+			}
 			Player receiver = online.get(to);
 			if (receiver != null && receiver.session != null) {
-				receiver.session.receive(from, message);
+				String masked = mask.apply(message);
+				if (masked.equals(message)) {
+					receiver.session.receive(from, message);
+				} else {
+					receiver.session.receiveMasked(from, masked);
+				}
 			}
 		});
 	}

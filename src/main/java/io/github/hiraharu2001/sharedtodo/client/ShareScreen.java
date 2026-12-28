@@ -90,8 +90,11 @@ final class ShareScreen extends PanelScreen {
 			boolean online = minecraft.player.connection.getPlayerInfo(name) != null;
 			if (session.board().isMember(name)) {
 				boolean connected = session.isConnected(name);
-				status = Component.translatable(connected ? "shared-todo.share.connected" : online ? "shared-todo.share.waiting" : "shared-todo.share.offline");
-				statusColor = connected ? GREEN : DARK_GRAY;
+				int undelivered = session.undelivered(name);
+				status = undelivered > 0
+						? Component.translatable("shared-todo.share.undelivered", undelivered)
+						: Component.translatable(connected ? "shared-todo.share.connected" : online ? "shared-todo.share.waiting" : "shared-todo.share.offline");
+				statusColor = undelivered > 0 ? GOLD : connected ? GREEN : DARK_GRAY;
 				action = button("shared-todo.share.remove", () -> session.remove(name));
 			} else if (session.board().invited().contains(name)) {
 				status = Component.translatable("shared-todo.share.invited");

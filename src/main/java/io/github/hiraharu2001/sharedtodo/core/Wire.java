@@ -2,6 +2,8 @@ package io.github.hiraharu2001.sharedtodo.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -13,10 +15,18 @@ final class Wire {
 	static final String PREFIX = "[TODO] ";
 	static final int MAX_MESSAGE = 256;
 
+	/**
+	 * ja: 番号類に使う文字。Realms のフィルターは、英数字の羅列に単語や電話番号を見つけると通信文ごと捨てる。
+	 * 母音と、母音の代わりに読まれる数字を避け、単語に見えにくくする。
+	 */
+	private static final String DIGITS = "cdhjlmnqrvwxz268";
+	private static final int ID_DIGITS = 7;
+	private static final int TIME_DIGITS = 11;
+
 	private static final Pattern TOKEN = Pattern.compile(
-			"([☐▶☑✕])([^‹›]*)‹([0-9a-z]{5})\\.([0-9a-z]{1,5})\\.([0-9a-z]{1,8})(?:\\.(\\w{1,16}(?:,\\w{1,16})*))?›"
-					+ "|‹([+-])(\\w{1,16})\\.([0-9a-z]{1,5})›"
-					+ "|‹(hello|hi|have|invite):([^‹›]*)›");
+			"([☐▶☑✕])([^‹›]*)‹([" + DIGITS + "]{20,26})(?: (\\w{1,16}(?:,\\w{1,16})*))?›"
+					+ "|‹([+-])(\\w{1,16}) (\\d{1,7})›"
+					+ "|‹(hello|hi|check|all|invite|n|ok|no)(?: ([^‹›]*))?›");
 
 	sealed interface Token permits Data, Control {
 	}
@@ -25,9 +35,6 @@ final class Wire {
 	}
 
 	record Control(String verb, String argument) implements Token {
-		String encode() {
-			return "‹" + verb + ":" + argument + "›";
-		}
 	}
 
 	private Wire() {
@@ -41,39 +48,73 @@ final class Wire {
 		Matcher m = TOKEN.matcher(message);
 		while (m.find()) {
 			if (m.group(1) != null) {
-				String text = m.group(2).strip();
-				List<String> assignees = m.group(6) == null ? List.of() : List.of(m.group(6).split(","));
-				if (text.equals(TodoItem.cleanText(text)) && assignees.size() <= TodoItem.MAX_ASSIGNEES) {
-					tokens.add(new Data(new TodoItem(m.group(3), Integer.parseInt(m.group(4), 36), Long.parseLong(m.group(5), 36),
-							TodoItem.State.ofMark(m.group(1)), assignees, text)));
+				TodoItem item = item(m.group(1), m.group(2).strip(), decodeNumber(m.group(3)), m.group(4));
+				if (item != null) {
+					tokens.add(new Data(item));
 				}
-			} else if (m.group(7) != null) {
-				tokens.add(new Data(new Member(m.group(8), Integer.parseInt(m.group(9), 36), m.group(7).equals("+"))));
+			} else if (m.group(5) != null) {
+				tokens.add(new Data(new Member(m.group(6), Integer.parseInt(m.group(7)), m.group(5).equals("+"))));
 			} else {
-				tokens.add(new Control(m.group(10), m.group(11)));
+				tokens.add(new Control(m.group(8), m.group(9) == null ? "" : m.group(9)));
 			}
 		}
 		return tokens;
 	}
 
-	/** ja: 手持ちの項目と版の一覧。1 通に収まらなければ分け、何通中の何通目かを付ける。 */
-	static List<String> encodeHave(Board board) {
-		int budget = MAX_MESSAGE - PREFIX.length() - "‹have:999/999:›".length();
-		List<String> chunks = new ArrayList<>();
-		StringBuilder chunk = new StringBuilder();
-		for (Entry entry : board.entries()) {
-			String part = entry.key() + "." + entry.stamp();
-			if (!chunk.isEmpty() && chunk.length() + 1 + part.length() > budget) {
-				chunks.add(chunk.toString());
-				chunk.setLength(0);
+	private static TodoItem item(String mark, String text, String hex, String names) {
+		String id = Long.toString(Long.parseLong(hex.substring(0, ID_DIGITS), 16), 36);
+		long created = Long.parseLong(hex.substring(ID_DIGITS, ID_DIGITS + TIME_DIGITS), 16);
+		int rev = Integer.parseInt(hex.substring(ID_DIGITS + TIME_DIGITS), 16);
+		List<String> assignees = names == null ? List.of() : List.of(names.split(","));
+		if (id.length() != 5 || !text.equals(TodoItem.cleanText(text)) || assignees.size() > TodoItem.MAX_ASSIGNEES) {
+			return null;
+		}
+		return new TodoItem(id, rev, created, TodoItem.State.ofMark(mark), assignees, text);
+	}
+
+	static String encode(Entry entry) {
+		return switch (entry) {
+			case Member member -> "‹" + (member.active() ? "+" : "-") + member.name() + " " + member.rev() + "›";
+			case TodoItem item -> {
+				String hex = String.format(Locale.ROOT, "%07x%011x%x", Long.parseLong(item.id(), 36), item.created(), item.rev());
+				yield item.state().mark + (item.text().isEmpty() ? "" : " " + item.text()) + " ‹" + encodeNumber(hex)
+						+ (item.assignees().isEmpty() ? "" : " " + String.join(",", item.assignees())) + "›";
 			}
-			chunk.append(chunk.isEmpty() ? "" : ",").append(part);
+		};
+	}
+
+	static String control(String verb, String argument) {
+		return "‹" + verb + (argument.isEmpty() ? "" : " " + argument) + "›";
+	}
+
+	static String encodeDigest(int digest) {
+		return encodeNumber(String.format(Locale.ROOT, "%08x", digest));
+	}
+
+	static boolean matchesDigest(String encoded, int digest) {
+		return encoded.matches("[" + DIGITS + "]{9}") && decodeNumber(encoded).equals(String.format(Locale.ROOT, "%08x", digest));
+	}
+
+	/** ja: 送るたびに見た目が変わるようにし、たまたま単語に見えて捨てられても、送り直せば通るようにする。 */
+	private static String encodeNumber(String hex) {
+		int salt = ThreadLocalRandom.current().nextInt(16);
+		StringBuilder out = new StringBuilder().append(DIGITS.charAt(salt));
+		for (int i = 0; i < hex.length(); i++) {
+			out.append(DIGITS.charAt(Character.digit(hex.charAt(i), 16) ^ mask(salt, i)));
 		}
-		chunks.add(chunk.toString());
-		List<String> out = new ArrayList<>();
-		for (int i = 0; i < chunks.size(); i++) {
-			out.add(new Control("have", (i + 1) + "/" + chunks.size() + ":" + chunks.get(i)).encode());
+		return out.toString();
+	}
+
+	private static String decodeNumber(String encoded) {
+		int salt = DIGITS.indexOf(encoded.charAt(0));
+		StringBuilder out = new StringBuilder();
+		for (int i = 0; i < encoded.length() - 1; i++) {
+			out.append(Character.forDigit(DIGITS.indexOf(encoded.charAt(i + 1)) ^ mask(salt, i), 16));
 		}
-		return out;
+		return out.toString();
+	}
+
+	private static int mask(int salt, int index) {
+		return ((salt + 1) * (index + 3) * 0x9E3779B1) >>> 28;
 	}
 }

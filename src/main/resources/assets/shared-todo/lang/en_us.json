@@ -37,6 +37,7 @@
 	"shared-todo.share.hint": "They need this mod too",
 	"shared-todo.share.alone": "No other players here",
 	"shared-todo.share.connected": "Sharing",
+	"shared-todo.share.undelivered": "%s changes blocked by the chat filter",
 	"shared-todo.share.waiting": "Online (waiting for their mod)",
 	"shared-todo.share.offline": "Offline",
 	"shared-todo.share.invited": "Invited",
