@@ -1,0 +1,15 @@
+name: 要望 / Feature request
+description: ほしい機能や、使いにくいところ
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 困っていること、やりたいこと / What you want to do
+      description: 英語でも構いません。English is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: こうなるとよい、という案 / Your idea

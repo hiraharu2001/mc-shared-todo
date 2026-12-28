@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 脆弱性の報告 / Report a vulnerability
+    url: https://github.com/hiraharu2001/mc-shared-todo/security/advisories/new
+    about: 悪用されるおそれのある問題は、公開の Issue ではなくこちらへ。Please report security problems privately here.

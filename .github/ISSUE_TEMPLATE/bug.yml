@@ -1,0 +1,50 @@
+name: 不具合の報告 / Bug report
+description: 動かない、表示がおかしい、同期されないなど
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        英語でも構いません。English is welcome.
+
+        **ここに書いた内容は誰でも読めます。** ログや画像を貼るときは、プレイヤー名、サーバーのアドレス、チャットの内容を消してください。
+        Everything here is public. Please remove player names, server addresses and chat from logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きたか / What happened
+      description: 何をしたら、どうなったか。本来どうなるはずだったか。
+    validations:
+      required: true
+  - type: input
+    id: mod-version
+    attributes:
+      label: Shared Todo の版 / Mod version
+      description: 共有相手の版が違うときは、両方を書いてください。
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: minecraft-version
+    attributes:
+      label: Minecraft の版 / Minecraft version
+      placeholder: 26.4.1
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: 遊んでいた場所 / Where you were playing
+      options:
+        - Realms
+        - マルチプレイのサーバー / Multiplayer server
+        - LAN
+        - シングルプレイ / Singleplayer
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: ログ / Log
+      description: ゲームディレクトリの logs/latest.log のうち、関係のありそうな部分。
+      render: text
