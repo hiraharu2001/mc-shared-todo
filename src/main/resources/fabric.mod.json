@@ -6,8 +6,10 @@
 	"description": "Share a to-do list with the people you play with. Client-side only, so it also works on Realms.",
 	"authors": ["hiraharu2001"],
 	"contact": {
-		"sources": "https://github.com/hiraharu2001/mc-shared-todo"
+		"sources": "https://github.com/hiraharu2001/mc-shared-todo",
+		"issues": "https://github.com/hiraharu2001/mc-shared-todo/issues"
 	},
+	"license": "MIT",
 	"icon": "assets/shared-todo/icon.png",
 	"environment": "client",
 	"entrypoints": {

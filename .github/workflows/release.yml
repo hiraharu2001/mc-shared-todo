@@ -1,0 +1,33 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: タグと gradle.properties の版が同じかを確かめる
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version=//p' gradle.properties)"
+      - run: ./gradlew build
+      - name: jar を付けてリリースを作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # ja: checkout は注釈付きのタグを軽量タグとして取り込むため、メッセージを読むには取り直す。
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.url | xargs gh api --jq .message > notes.md
+          gh release create "$GITHUB_REF_NAME" "build/libs/mc-shared-todo-${GITHUB_REF_NAME#v}.jar" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

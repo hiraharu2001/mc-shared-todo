@@ -6,13 +6,16 @@ repositories {
 	mavenCentral()
 }
 
+// ja: 専用サーバーを使う試験には Minecraft の EULA への同意が要る。同意は動かす人が自分で示す。
+def minecraftEula = providers.gradleProperty('minecraftEula').map { it == 'true' }.getOrElse(false)
+
 fabricApi {
 	configureTests {
 		createSourceSet = true
 		modId = 'shared-todo-gametest'
 		enableGameTests = false
 		enableClientGameTests = true
-		eula = true
+		eula = minecraftEula
 	}
 }
 
@@ -38,7 +41,13 @@ tasks.register('runShareGameTest') {
 	dependsOn 'runClientGameTestHost', 'runClientGameTestGuest'
 }
 tasks.named('runClientGameTestHost') {
-	dependsOn 'acceptGameTestEula'
+	if (minecraftEula) {
+		dependsOn 'acceptGameTestEula'
+	} else {
+		doFirst {
+			throw new GradleException('この試験は Minecraft の EULA（https://aka.ms/MinecraftEULA）への同意が要ります。同意する場合は -PminecraftEula=true を付けてください')
+		}
+	}
 }
 tasks.register('deleteGuestRunDir', Delete) {
 	delete 'build/run/clientGameTestGuest'
@@ -59,6 +68,10 @@ dependencies {
 
 test {
 	useJUnitPlatform()
+}
+
+jar {
+	from 'LICENSE'
 }
 
 processResources {
