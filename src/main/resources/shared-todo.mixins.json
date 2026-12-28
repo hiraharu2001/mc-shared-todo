@@ -1,0 +1,9 @@
+{
+	"required": true,
+	"package": "io.github.hiraharu2001.sharedtodo.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["ReportingContextAccessor"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
