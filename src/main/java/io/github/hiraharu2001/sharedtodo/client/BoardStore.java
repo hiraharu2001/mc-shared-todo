@@ -19,6 +19,7 @@ final class BoardStore {
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Path DIR = FabricLoader.getInstance().getConfigDir().resolve("shared-todo");
 	private static final Path HUD_HIDDEN = DIR.resolve("hud-hidden");
+	private static final Path HUD_SCALE = DIR.resolve("hud-scale");
 
 	private BoardStore() {
 	}
@@ -76,6 +77,21 @@ final class BoardStore {
 		} catch (IOException e) {
 			LOGGER.error("Failed to delete {}", HUD_HIDDEN, e);
 		}
+	}
+
+	static int hudScale() {
+		if (Files.exists(HUD_SCALE)) {
+			try {
+				return Math.clamp(Integer.parseInt(Files.readString(HUD_SCALE).strip()), TodoHud.MIN_SCALE, TodoHud.MAX_SCALE);
+			} catch (IOException | NumberFormatException e) {
+				LOGGER.error("Failed to read {}", HUD_SCALE, e);
+			}
+		}
+		return 100;
+	}
+
+	static void setHudScale(int percent) {
+		write(HUD_SCALE, List.of(Integer.toString(percent)));
 	}
 
 	private static void write(Path file, List<String> lines) {

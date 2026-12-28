@@ -27,7 +27,7 @@ abstract class PanelScreen extends Screen {
 	static final int GAP = 4;
 	private static final int BORDER = 12;
 	private static final int MAX_CONTENT_HEIGHT = 240;
-	private static final Identifier PANEL = Identifier.withDefaultNamespace("friends/background");
+	static final Identifier PANEL = Identifier.withDefaultNamespace("friends/background");
 
 	protected final ShareSession session;
 	protected int left;
