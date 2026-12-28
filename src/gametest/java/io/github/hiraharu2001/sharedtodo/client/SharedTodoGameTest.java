@@ -1,0 +1,249 @@
+package io.github.hiraharu2001.sharedtodo.client;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import io.github.hiraharu2001.sharedtodo.core.ShareSession;
+import io.github.hiraharu2001.sharedtodo.core.TodoItem;
+import java.util.List;
+import java.util.Properties;
+import java.util.function.Predicate;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.Component;
+
+public final class SharedTodoGameTest implements FabricClientGameTest {
+	private static final int PORT = 25599;
+	private static final int OTHER_PLAYER_TIMEOUT = 20 * 180;
+	private static final int SYNC_TIMEOUT = 20 * 30;
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		context.runOnClient(minecraft -> {
+			minecraft.options.guiScale().set(3);
+			minecraft.getLanguageManager().setSelected("ja_jp");
+			minecraft.reloadResourcePacks();
+		});
+		context.waitFor(minecraft -> minecraft.gui.overlay() == null, SYNC_TIMEOUT);
+		switch (System.getProperty("shared-todo.test.role", "")) {
+			case "Host" -> host(context);
+			case "Guest" -> guest(context);
+			default -> solo(context);
+		}
+	}
+
+	private static void solo(ClientGameTestContext context) {
+		try (var world = context.worldBuilder().create()) {
+			world.getConnection().waitForChunksRender();
+			context.getInput().pressKey(InputConstants.KEY_J);
+			context.waitForScreen(TodoScreen.class);
+			context.takeScreenshot("solo-empty");
+			for (String text : List.of("拠点に屋根を付ける", "羊を 2 匹連れてくる", "ネザー要塞を探してブレイズロッドを 10 本集めたら醸造台を作って、みんなの分のポーションを用意する", "ダイヤを掘る")) {
+				type(context, text);
+			}
+			context.runOnClient(minecraft -> {
+				session().toggleDone(id("羊を 2 匹連れてくる"));
+				session().toggleMine(id("ダイヤを掘る"));
+			});
+			context.waitTicks(3);
+			context.takeScreenshot("solo-list");
+
+			// ja: 文字をクリックして書き直し、Enter で確定する。
+			clickText(context, "ダイヤを掘る");
+			context.waitTicks(3);
+			context.takeScreenshot("solo-edit");
+			context.getInput().typeChars("（Y -59）");
+			context.getInput().pressKey(InputConstants.KEY_RETURN);
+			waitUntil(context, session -> open(session).contains("ダイヤを掘る（Y -59）"));
+
+			// ja: Esc は編集だけを取り消し、画面は閉じない。
+			clickText(context, "ダイヤを掘る（Y -59）");
+			context.waitTicks(3);
+			context.getInput().typeChars("取り消す文字");
+			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+			context.waitTicks(3);
+			check(context.computeOnClient(minecraft -> minecraft.gui.screen() instanceof TodoScreen), "Esc で画面まで閉じた");
+			check(context.computeOnClient(minecraft -> open(session()).contains("ダイヤを掘る（Y -59）")), "Esc で編集が取り消されない");
+
+			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+			context.waitTicks(3);
+			context.takeScreenshot("solo-hud");
+		}
+		context.waitTicks(5);
+	}
+
+	private static void host(ClientGameTestContext context) {
+		Properties properties = new Properties();
+		properties.setProperty("max-players", "2");
+		properties.setProperty("white-list", "false");
+		properties.setProperty("server-port", Integer.toString(PORT));
+		try (var server = context.worldBuilder().createServer(properties); var connection = server.connect()) {
+			connection.waitForChunksRender();
+			context.runOnClient(minecraft -> {
+				session().add("拠点に屋根を付ける");
+				session().add("ダイヤを掘る");
+			});
+			context.waitFor(minecraft -> minecraft.getConnection().getPlayerInfo("Guest") != null, OTHER_PLAYER_TIMEOUT);
+
+			context.getInput().pressKey(InputConstants.KEY_J);
+			context.waitForScreen(TodoScreen.class);
+			context.runOnClient(minecraft -> minecraft.gui.setScreen(new ShareScreen((TodoScreen) minecraft.gui.screen(), session())));
+			context.waitTicks(3);
+			screenshotWithoutToasts(context, "host-share-before");
+			clickRowButton(context, "shared-todo.share.invite");
+			context.waitTicks(3);
+			screenshotWithoutToasts(context, "host-share-invited");
+			waitUntil(context, session -> session.isConnected("Guest"));
+			waitUntil(context, session -> open(session).contains("羊を連れてくる"));
+			context.waitTicks(3);
+			screenshotWithoutToasts(context, "host-share-connected");
+
+			context.runOnClient(minecraft -> session().toggleMine(id("ダイヤを掘る")));
+			waitUntil(context, session -> session.board().items(TodoItem.State.DONE).stream().anyMatch(item -> item.text().equals("拠点に屋根を付ける")));
+			waitUntil(context, session -> session.board().items(TodoItem.State.OPEN).stream().anyMatch(item -> item.assignee().equals("Guest")));
+			context.runOnClient(minecraft -> minecraft.gui.setScreen(new TodoScreen(session())));
+			context.waitTicks(3);
+			screenshotWithoutToasts(context, "host-list");
+			context.runOnClient(minecraft -> minecraft.gui.setScreen(null));
+			context.waitTicks(3);
+			screenshotWithoutToasts(context, "host-hud-and-chat");
+
+			// ja: 相手がいったん抜けているあいだの変更が、戻ったときに届くことを確かめる。
+			context.waitFor(minecraft -> minecraft.getConnection().getPlayerInfo("Guest") == null, SYNC_TIMEOUT);
+			context.runOnClient(minecraft -> session().add("留守中に足した項目"));
+			waitUntil(context, session -> open(session).contains("届いたよ"), OTHER_PLAYER_TIMEOUT);
+			context.runOnClient(minecraft -> session().leave());
+			context.waitFor(minecraft -> minecraft.getConnection().getPlayerInfo("Guest") == null, SYNC_TIMEOUT);
+		}
+		context.waitTicks(5);
+	}
+
+	private static void guest(ClientGameTestContext context) {
+		connect(context);
+		context.runOnClient(minecraft -> session().add("羊を連れてくる"));
+		waitUntil(context, session -> session.pendingInvites().contains("Host"), OTHER_PLAYER_TIMEOUT);
+		context.waitTicks(20);
+		context.takeScreenshot("guest-toast");
+		context.getInput().pressKey(InputConstants.KEY_J);
+		context.waitForScreen(TodoScreen.class);
+		context.waitTicks(3);
+		screenshotWithoutToasts(context, "guest-banner");
+		context.clickScreenButton("shared-todo.invite.accept");
+		waitUntil(context, session -> open(session).contains("ダイヤを掘る"));
+		waitUntil(context, session -> session.board().item(id("ダイヤを掘る")).assignee().equals("Host"));
+		context.runOnClient(minecraft -> {
+			session().toggleDone(id("拠点に屋根を付ける"));
+			session().toggleMine(id("羊を連れてくる"));
+		});
+		context.waitTicks(100);
+		screenshotWithoutToasts(context, "guest-list");
+		context.runOnClient(minecraft -> minecraft.gui.setScreen(null));
+		context.waitTicks(3);
+		screenshotWithoutToasts(context, "guest-hud-and-chat");
+
+		disconnect(context);
+		context.waitTicks(60);
+		connect(context);
+		check(context.computeOnClient(minecraft -> session().board().isMember("Host")), "入り直したら共有相手を忘れた");
+		waitUntil(context, session -> open(session).contains("留守中に足した項目"));
+		context.runOnClient(minecraft -> session().add("届いたよ"));
+		waitUntil(context, session -> !session.board().isMember("Host"));
+		disconnect(context);
+		context.waitTicks(5);
+	}
+
+	private static void screenshotWithoutToasts(ClientGameTestContext context, String name) {
+		context.runOnClient(minecraft -> minecraft.gui.toastManager().clear());
+		context.waitTick();
+		context.takeScreenshot(name);
+	}
+
+	private static void connect(ClientGameTestContext context) {
+		for (int attempt = 0; attempt < 60; attempt++) {
+			context.runOnClient(minecraft -> {
+				ServerData data = new ServerData("test", "localhost:" + PORT, ServerData.Type.OTHER);
+				ConnectScreen.startConnecting(new TitleScreen(), minecraft, ServerAddress.parseString(data.ip), data, false, null);
+			});
+			for (int i = 0; i < 60; i++) {
+				context.waitTick();
+				if (context.computeOnClient(minecraft -> session() != null && minecraft.player != null && minecraft.gui.screen() == null)) {
+					return;
+				}
+			}
+		}
+		throw new AssertionError("サーバーにつながらない");
+	}
+
+	private static void disconnect(ClientGameTestContext context) {
+		context.runOnClient(minecraft -> minecraft.disconnectFromWorld(Component.literal("bye")));
+		context.waitFor(minecraft -> minecraft.level == null);
+		context.setScreen(TitleScreen::new);
+	}
+
+	private static void type(ClientGameTestContext context, String text) {
+		context.getInput().typeChars(text);
+		context.getInput().pressKey(InputConstants.KEY_RETURN);
+		context.waitTick();
+	}
+
+	private static void click(ClientGameTestContext context, double guiX, double guiY) {
+		double scale = context.computeOnClient(minecraft -> (double) minecraft.getWindow().getScreenWidth() / minecraft.getWindow().getGuiScaledWidth());
+		context.getInput().setCursorPos(guiX * scale, guiY * scale);
+		context.waitTick();
+		context.getInput().pressMouse(1);
+	}
+
+	/** ja: clickScreenButton は一覧の行に入っているボタンを探さない。 */
+	private static void clickRowButton(ClientGameTestContext context, String translationKey) {
+		Component label = Component.translatable(translationKey);
+		clickWidget(context, widget -> widget.getMessage().equals(label));
+	}
+
+	private static void clickText(ClientGameTestContext context, String text) {
+		Component label = Component.translatable("shared-todo.item.edit", text);
+		clickWidget(context, widget -> widget.getMessage().equals(label));
+	}
+
+	private static void clickWidget(ClientGameTestContext context, Predicate<AbstractWidget> target) {
+		double[] center = context.computeOnClient(minecraft -> minecraft.gui.screen().children().stream()
+				.filter(PanelScreen.RowList.class::isInstance)
+				.flatMap(list -> ((PanelScreen.RowList) list).children().stream())
+				.flatMap(row -> row.children().stream())
+				.map(AbstractWidget.class::cast)
+				.filter(target)
+				.map(widget -> new double[] {widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0})
+				.findFirst().orElseThrow());
+		click(context, center[0], center[1]);
+	}
+
+	private static ShareSession session() {
+		return SharedTodoClient.session();
+	}
+
+	private static List<String> open(ShareSession session) {
+		return session.board().items(TodoItem.State.OPEN).stream().map(TodoItem::text).toList();
+	}
+
+	private static String id(String text) {
+		return session().board().entries().stream()
+				.filter(entry -> entry instanceof TodoItem item && item.text().equals(text))
+				.findFirst().orElseThrow().key();
+	}
+
+	private static void waitUntil(ClientGameTestContext context, Predicate<ShareSession> condition) {
+		waitUntil(context, condition, SYNC_TIMEOUT);
+	}
+
+	private static void waitUntil(ClientGameTestContext context, Predicate<ShareSession> condition, int timeout) {
+		context.waitFor(minecraft -> session() != null && condition.test(session()), timeout);
+	}
+
+	private static void check(boolean condition, String message) {
+		if (!condition) {
+			throw new AssertionError(message);
+		}
+	}
+}

@@ -6,6 +6,47 @@ repositories {
 	mavenCentral()
 }
 
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'shared-todo-gametest'
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+loom {
+	runs {
+		clientGameTestHost {
+			inherit clientGameTest
+			runDir 'build/run/clientGameTest'
+			property 'shared-todo.test.role', 'Host'
+			programArgs '--username', 'Host'
+		}
+		clientGameTestGuest {
+			inherit clientGameTest
+			runDir 'build/run/clientGameTestGuest'
+			property 'shared-todo.test.role', 'Guest'
+			programArgs '--username', 'Guest'
+		}
+	}
+}
+
+// ja: 2 つのクライアントを同じ専用サーバーへつなぐ試験。configuration cache が有効なので 2 つは並列に動く。
+tasks.register('runShareGameTest') {
+	dependsOn 'runClientGameTestHost', 'runClientGameTestGuest'
+}
+tasks.named('runClientGameTestHost') {
+	dependsOn 'acceptGameTestEula'
+}
+tasks.register('deleteGuestRunDir', Delete) {
+	delete 'build/run/clientGameTestGuest'
+}
+tasks.named('runClientGameTestGuest') {
+	dependsOn 'deleteGuestRunDir'
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
