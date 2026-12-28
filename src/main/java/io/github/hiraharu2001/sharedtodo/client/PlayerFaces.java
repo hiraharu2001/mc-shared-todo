@@ -7,9 +7,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.resources.DefaultPlayerSkin;
-import net.minecraft.core.UUIDUtil;
 import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.world.item.component.ResolvableProfile;
 
 final class PlayerFaces {
 	private static final int MAX_FACES = 3;
@@ -39,7 +38,9 @@ final class PlayerFaces {
 	static void extract(GuiGraphicsExtractor graphics, String name, int x, int y, int size, int color) {
 		ClientPacketListener connection = Minecraft.getInstance().getConnection();
 		PlayerInfo info = connection == null ? null : connection.getPlayerInfo(name);
-		PlayerSkin skin = info == null ? DefaultPlayerSkin.get(UUIDUtil.createOfflinePlayerUUID(name)) : info.getSkin();
+		// ja: 抜けた人のスキンはサーバーから届かないため、名前を手がかりに Mojang から取り寄せる。
+		PlayerSkin skin = info != null ? info.getSkin()
+				: Minecraft.getInstance().playerSkinRenderCache().getOrDefault(ResolvableProfile.createUnresolved(name)).playerSkin();
 		PlayerFaceExtractor.extractRenderState(graphics, skin, x, y, size, color);
 	}
 }
