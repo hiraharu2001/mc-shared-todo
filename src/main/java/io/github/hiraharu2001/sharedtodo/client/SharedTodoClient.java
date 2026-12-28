@@ -31,6 +31,7 @@ public final class SharedTodoClient implements ClientModInitializer {
 	private static @Nullable Path file;
 	private static boolean changed;
 	private static boolean hudHidden;
+	private static int hudScale = 100;
 
 	static @Nullable ShareSession session() {
 		return session;
@@ -45,9 +46,19 @@ public final class SharedTodoClient implements ClientModInitializer {
 		BoardStore.setHudHidden(hudHidden);
 	}
 
+	/** ja: プレイ中の表示の大きさ（%）。 */
+	static int hudScale() {
+		return hudScale;
+	}
+
+	static void setHudScale(int percent) {
+		hudScale = percent;
+	}
+
 	@Override
 	public void onInitializeClient() {
 		hudHidden = BoardStore.isHudHidden();
+		hudScale = BoardStore.hudScale();
 		KeyMappingHelper.registerKeyMapping(OPEN);
 		HudElementRegistry.attachElementAfter(VanillaHudElements.SCOREBOARD, Identifier.fromNamespaceAndPath("shared-todo", "list"), new TodoHud());
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, minecraft) -> open(listener, minecraft));

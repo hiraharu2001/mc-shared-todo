@@ -68,8 +68,8 @@ final class TodoScreen extends PanelScreen {
 				.tooltip(Component.translatable("shared-todo.input.add")).build();
 		addButton.active = false;
 		hudButton = new IconButton(BUTTON, 16, true, () -> SharedTodoClient.isHudHidden() ? HUD_HIDDEN : HUD_SHOWN,
-				Component.translatable("shared-todo.hud.toggle"), SharedTodoClient::toggleHud)
-				.withTooltip(Component.translatable("shared-todo.hud.toggle"));
+				Component.translatable("shared-todo.hud.title"), () -> minecraft.gui.setScreen(new HudScreen(this)))
+				.withTooltip(Component.translatable("shared-todo.hud.title"));
 		shareButton = new IconButton(BUTTON, 16, true, () -> SHARE, Component.translatable("shared-todo.share.title"),
 				() -> minecraft.gui.setScreen(new ShareScreen(this, session)))
 				.withTooltip(Component.translatable("shared-todo.share.title"));

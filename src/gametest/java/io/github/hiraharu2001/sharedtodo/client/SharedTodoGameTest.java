@@ -94,6 +94,23 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
 			context.waitTicks(3);
 			context.takeScreenshot("solo-hud");
+
+			context.setScreen(() -> new HudScreen(null));
+			context.waitTicks(3);
+			context.takeScreenshot("solo-hud-settings");
+			// ja: つまみの右端を押すと最大になる。
+			click(context, 16 + 150 - 5, context.computeOnClient(minecraft -> minecraft.getWindow().getGuiScaledHeight()) - 16 - 86 + 50);
+			context.waitTicks(3);
+			check(SharedTodoClient.hudScale() == TodoHud.MAX_SCALE, "大きさが最大にならない: " + SharedTodoClient.hudScale());
+			context.takeScreenshot("solo-hud-max");
+			context.getInput().pressKey(InputConstants.KEY_LEFT);
+			context.waitTicks(3);
+			check(SharedTodoClient.hudScale() == TodoHud.MAX_SCALE - 10, "キーで大きさが変わらない: " + SharedTodoClient.hudScale());
+			context.runOnClient(minecraft -> SharedTodoClient.setHudScale(TodoHud.MIN_SCALE));
+			context.setScreen(() -> null);
+			context.waitTicks(3);
+			context.takeScreenshot("solo-hud-min");
+			check(BoardStore.hudScale() == TodoHud.MIN_SCALE, "大きさが保存されない");
 		}
 		context.waitTicks(5);
 	}

@@ -13,6 +13,9 @@ import net.minecraft.network.chat.Component;
 
 /** ja: 画面を開かなくても残りが分かるように、未完了の項目を右上へ出す。 */
 final class TodoHud implements HudElement {
+	static final int MIN_SCALE = 50;
+	static final int MAX_SCALE = 200;
+
 	private static final int MAX_ROWS = 5;
 	private static final int MAX_TEXT_WIDTH = 120;
 	private static final int ROW = 11;
@@ -32,6 +35,9 @@ final class TodoHud implements HudElement {
 		}
 		List<TodoItem> items = new ArrayList<>(session.board().items(TodoItem.State.DOING).reversed());
 		items.addAll(session.board().items(TodoItem.State.OPEN).reversed());
+		if (items.isEmpty() && minecraft.gui.screen() instanceof HudScreen) {
+			items.add(new TodoItem("", 0, 0, TodoItem.State.DOING, List.of(session.self()), Component.translatable("shared-todo.hud.sample").getString()));
+		}
 		if (items.isEmpty()) {
 			return;
 		}
@@ -52,12 +58,19 @@ final class TodoHud implements HudElement {
 			content += 6 + PlayerFaces.rowWidth(ICON);
 		}
 		int rows = 1 + shown.size() + (overflow ? 1 : 0);
-		int left = graphics.guiWidth() - MARGIN - 2 * PADDING - content;
+		int width = content + 2 * PADDING;
+		int height = rows * ROW - 2 + 2 * PADDING;
 		int top = minecraft.player.getActiveEffects().isEmpty() ? MARGIN : EFFECTS_HEIGHT + MARGIN;
-		graphics.fill(left, top, graphics.guiWidth() - MARGIN, top + 2 * PADDING + rows * ROW - 2, minecraft.options.getBackgroundColor(0.4F));
+		float scale = Math.min(SharedTodoClient.hudScale() / 100F, Math.min(
+				(graphics.guiWidth() - 2F * MARGIN) / width, (graphics.guiHeight() - top - (float) MARGIN) / height));
 
-		int x = left + PADDING;
-		int y = top + PADDING;
+		// ja: 右上の角を固定したまま大きさを変える。
+		graphics.pose().pushMatrix();
+		graphics.pose().translate(graphics.guiWidth() - MARGIN - width * scale, top);
+		graphics.pose().scale(scale, scale);
+		graphics.fill(0, 0, width, height, minecraft.options.getBackgroundColor(0.4F));
+		int x = PADDING;
+		int y = PADDING;
 		graphics.text(font, header, x, y, PanelScreen.GOLD);
 		for (int i = 0; i < shown.size(); i++) {
 			y += ROW;
@@ -74,6 +87,7 @@ final class TodoHud implements HudElement {
 		if (overflow) {
 			graphics.text(font, more, x, y + ROW, PanelScreen.GRAY);
 		}
+		graphics.pose().popMatrix();
 	}
 
 	/** ja: 作業中のものを先に、そのあと自分の担当、担当なし、ほかの人の担当の順に並べる。 */
