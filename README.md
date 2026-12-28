@@ -24,8 +24,8 @@
 
 リストを共有する全員が、自分のクライアントに入れる。サーバー側には何も入れない。
 
-1. `./gradlew build` で `build/libs/mc-shared-todo-<version>.jar` を作る
-2. Fabric API と一緒に、ゲームディレクトリの `mods/` へ置く
+1. [Fabric Loader](https://fabricmc.net/use/installer/) と [Fabric API](https://modrinth.com/mod/fabric-api) を入れる
+2. [Releases](https://github.com/hiraharu2001/mc-shared-todo/releases) から `mc-shared-todo-<version>.jar` を取り、ゲームディレクトリの `mods/` へ置く
 
 ## 使い方
 
@@ -58,10 +58,18 @@ JDK は Nix の devShell で入る（`direnv allow` か `nix develop`）。
 
 | コマンド | 内容 |
 | ---- | ---- |
+| `./gradlew build` | `build/libs/` に jar を作る |
 | `./gradlew test` | 同期の試験。連投と文字数の制限をまねた仮想のサーバーで動かす |
 | `./gradlew runClientGameTest` | 実際のゲームを起動し、1 人で画面を操作する試験 |
 | `./gradlew runShareGameTest` | 専用サーバーと 2 つのクライアントを起動し、招待から共有の解除までを通す試験 |
 
-画面の試験が撮ったスクリーンショットは `build/run/*/screenshots/` に残る。`runShareGameTest` は、試験用サーバーのために Minecraft の EULA へ同意する設定（`build.gradle` の `eula = true`）を使う。
+画面の試験が撮ったスクリーンショットは `build/run/*/screenshots/` に残る。`runShareGameTest` は試験用のサーバーを立てるため、[Minecraft の EULA](https://aka.ms/MinecraftEULA) に同意したうえで `-PminecraftEula=true` を付けて動かす。
 
-版は `gradle.properties` の `version` で決める。版を上げた変更を main に取り込んだら、そのコミットに注釈付きのタグ `v<version>` を付けて push する。メッセージには、変わったことと、前の版と同期できるかを書く。
+版は `gradle.properties` の `version` で決める。版を上げた変更を main に取り込んだら、そのコミットに注釈付きのタグ `v<version>` を付けて push する。メッセージには、変わったことと、前の版と同期できるかを書く。タグを push すると、GitHub Actions が jar を作り、そのメッセージを説明にしてリリースを公開する。
+
+## ライセンス
+
+[MIT License](LICENSE)
+
+NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+（Minecraft の公式製品ではない。Mojang と Microsoft の承認を受けておらず、どちらとも関係がない。）
