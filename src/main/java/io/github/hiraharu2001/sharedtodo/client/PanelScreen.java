@@ -23,7 +23,7 @@ abstract class PanelScreen extends Screen {
 	static final int GREEN = 0xFF7FD962;
 	static final int GOLD = 0xFFFFD35C;
 
-	static final int CONTENT_WIDTH = 224;
+	static final int CONTENT_WIDTH = 264;
 	static final int GAP = 4;
 	private static final int BORDER = 12;
 	private static final int MAX_CONTENT_HEIGHT = 240;

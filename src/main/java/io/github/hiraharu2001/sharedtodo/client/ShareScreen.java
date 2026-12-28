@@ -102,7 +102,7 @@ final class ShareScreen extends PanelScreen {
 				statusColor = DARK_GRAY;
 				action = button("shared-todo.share.invite",
 						() -> session.invite(name, Component.translatable("shared-todo.invite.message").getString()));
-				action.active = ShareSession.canInvite(name);
+				action.active = ShareSession.isPlainName(name);
 			}
 			add(action);
 		}

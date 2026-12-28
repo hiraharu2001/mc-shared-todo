@@ -6,6 +6,7 @@ import io.github.hiraharu2001.sharedtodo.core.TodoItem;
 import java.util.List;
 import java.util.Properties;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -46,7 +47,10 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			}
 			context.runOnClient(minecraft -> {
 				session().toggleDone(id("羊を 2 匹連れてくる"));
-				session().toggleMine(id("ダイヤを掘る"));
+				session().toggleDoing(id("ダイヤを掘る"));
+				for (String name : List.of("Alex", "Steve", "Kai", "Zuri")) {
+					session().toggleAssignee(id("拠点に屋根を付ける"), name);
+				}
 			});
 			context.waitTicks(3);
 			context.takeScreenshot("solo-list");
@@ -58,6 +62,15 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			context.getInput().typeChars("（Y -59）");
 			context.getInput().pressKey(InputConstants.KEY_RETURN);
 			waitUntil(context, session -> open(session).contains("ダイヤを掘る（Y -59）"));
+
+			context.runOnClient(minecraft -> minecraft.gui.setScreen(new AssignScreen((TodoScreen) minecraft.gui.screen(), session(), id("拠点に屋根を付ける"))));
+			context.waitTicks(3);
+			clickWidget(context, widget -> widget.getMessage().equals(Component.translatable("shared-todo.assign.remove", "Kai")));
+			context.waitTicks(3);
+			context.takeScreenshot("solo-assign");
+			check(context.computeOnClient(minecraft -> !session().board().item(id("拠点に屋根を付ける")).assignees().contains("Kai")), "担当から外れない");
+			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+			context.waitForScreen(TodoScreen.class);
 
 			// ja: Esc は編集だけを取り消し、画面は閉じない。
 			clickText(context, "ダイヤを掘る（Y -59）");
@@ -101,9 +114,12 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			context.waitTicks(3);
 			screenshotWithoutToasts(context, "host-share-connected");
 
-			context.runOnClient(minecraft -> session().toggleMine(id("ダイヤを掘る")));
+			context.runOnClient(minecraft -> {
+				session().toggleAssignee(id("ダイヤを掘る"), "Host");
+				session().toggleAssignee(id("ダイヤを掘る"), "Guest");
+			});
 			waitUntil(context, session -> session.board().items(TodoItem.State.DONE).stream().anyMatch(item -> item.text().equals("拠点に屋根を付ける")));
-			waitUntil(context, session -> session.board().items(TodoItem.State.OPEN).stream().anyMatch(item -> item.assignee().equals("Guest")));
+			waitUntil(context, session -> session.board().items(TodoItem.State.DOING).stream().anyMatch(item -> item.assignees().equals(List.of("Guest"))));
 			context.runOnClient(minecraft -> minecraft.gui.setScreen(new TodoScreen(session())));
 			context.waitTicks(3);
 			screenshotWithoutToasts(context, "host-list");
@@ -133,10 +149,10 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 		screenshotWithoutToasts(context, "guest-banner");
 		context.clickScreenButton("shared-todo.invite.accept");
 		waitUntil(context, session -> open(session).contains("ダイヤを掘る"));
-		waitUntil(context, session -> session.board().item(id("ダイヤを掘る")).assignee().equals("Host"));
+		waitUntil(context, session -> session.board().item(id("ダイヤを掘る")).assignees().equals(List.of("Guest", "Host")));
 		context.runOnClient(minecraft -> {
 			session().toggleDone(id("拠点に屋根を付ける"));
-			session().toggleMine(id("羊を連れてくる"));
+			session().toggleDoing(id("羊を連れてくる"));
 		});
 		context.waitTicks(100);
 		screenshotWithoutToasts(context, "guest-list");
@@ -224,7 +240,8 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 	}
 
 	private static List<String> open(ShareSession session) {
-		return session.board().items(TodoItem.State.OPEN).stream().map(TodoItem::text).toList();
+		return Stream.of(TodoItem.State.DOING, TodoItem.State.OPEN)
+				.flatMap(state -> session.board().items(state).stream()).map(TodoItem::text).toList();
 	}
 
 	private static String id(String text) {

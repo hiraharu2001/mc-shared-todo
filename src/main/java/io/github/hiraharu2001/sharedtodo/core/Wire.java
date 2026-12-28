@@ -14,7 +14,7 @@ final class Wire {
 	static final int MAX_MESSAGE = 256;
 
 	private static final Pattern TOKEN = Pattern.compile(
-			"([☐☑✕])([^‹›]*)‹([0-9a-z]{5})\\.([0-9a-z]{1,5})\\.([0-9a-z]{1,8})(?:\\.(\\w{1,16}))?›"
+			"([☐▶☑✕])([^‹›]*)‹([0-9a-z]{5})\\.([0-9a-z]{1,5})\\.([0-9a-z]{1,8})(?:\\.(\\w{1,16}(?:,\\w{1,16})*))?›"
 					+ "|‹([+-])(\\w{1,16})\\.([0-9a-z]{1,5})›"
 					+ "|‹(hello|hi|have|invite):([^‹›]*)›");
 
@@ -42,9 +42,10 @@ final class Wire {
 		while (m.find()) {
 			if (m.group(1) != null) {
 				String text = m.group(2).strip();
-				if (text.equals(TodoItem.cleanText(text))) {
+				List<String> assignees = m.group(6) == null ? List.of() : List.of(m.group(6).split(","));
+				if (text.equals(TodoItem.cleanText(text)) && assignees.size() <= TodoItem.MAX_ASSIGNEES) {
 					tokens.add(new Data(new TodoItem(m.group(3), Integer.parseInt(m.group(4), 36), Long.parseLong(m.group(5), 36),
-							TodoItem.State.ofMark(m.group(1)), m.group(6) == null ? "" : m.group(6), text)));
+							TodoItem.State.ofMark(m.group(1)), assignees, text)));
 				}
 			} else if (m.group(7) != null) {
 				tokens.add(new Data(new Member(m.group(8), Integer.parseInt(m.group(9), 36), m.group(7).equals("+"))));

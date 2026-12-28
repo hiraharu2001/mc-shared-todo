@@ -1,6 +1,7 @@
 package io.github.hiraharu2001.sharedtodo.core;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
@@ -99,7 +100,8 @@ public final class ShareSession {
 		return invites.keySet();
 	}
 
-	public static boolean canInvite(String name) {
+	/** ja: 通信文と /msg の宛先に、そのまま書ける名前か。 */
+	public static boolean isPlainName(String name) {
 		return NAME.matcher(name).matches();
 	}
 
@@ -108,7 +110,7 @@ public final class ShareSession {
 		if (text.isEmpty()) {
 			return null;
 		}
-		TodoItem item = new TodoItem(board.newItemId(), 1, System.currentTimeMillis(), TodoItem.State.OPEN, "", text);
+		TodoItem item = new TodoItem(board.newItemId(), 1, System.currentTimeMillis(), TodoItem.State.OPEN, List.of(), text);
 		publish(item);
 		return item;
 	}
@@ -117,28 +119,49 @@ public final class ShareSession {
 		TodoItem item = board.item(id);
 		String text = TodoItem.cleanText(rawText);
 		if (item != null && !text.isEmpty() && !text.equals(item.text())) {
-			publish(item.next(item.state(), item.assignee(), text));
+			publish(item.next(item.state(), item.assignees(), text));
 		}
 	}
 
 	public void toggleDone(String id) {
 		TodoItem item = board.item(id);
 		if (item != null) {
-			publish(item.next(item.isDone() ? TodoItem.State.OPEN : TodoItem.State.DONE, item.assignee(), item.text()));
+			publish(item.next(item.isDone() ? TodoItem.State.OPEN : TodoItem.State.DONE, item.assignees(), item.text()));
 		}
 	}
 
-	public void toggleMine(String id) {
+	/** ja: 担当がいない項目に取りかかったら、その人を担当にする。 */
+	public void toggleDoing(String id) {
 		TodoItem item = board.item(id);
-		if (item != null) {
-			publish(item.next(item.state(), item.assignee().equals(self) ? "" : self, item.text()));
+		if (item == null) {
+			return;
 		}
+		if (item.isDoing()) {
+			publish(item.next(TodoItem.State.OPEN, item.assignees(), item.text()));
+		} else {
+			publish(item.next(TodoItem.State.DOING, item.assignees().isEmpty() ? List.of(self) : item.assignees(), item.text()));
+		}
+	}
+
+	public void toggleAssignee(String id, String name) {
+		TodoItem item = board.item(id);
+		if (item == null || !isPlainName(name)) {
+			return;
+		}
+		List<String> assignees = new ArrayList<>(item.assignees());
+		if (!assignees.remove(name)) {
+			if (assignees.size() >= TodoItem.MAX_ASSIGNEES) {
+				return;
+			}
+			assignees.add(name);
+		}
+		publish(item.next(item.state(), assignees, item.text()));
 	}
 
 	public void delete(String id) {
 		TodoItem item = board.item(id);
 		if (item != null) {
-			publish(item.next(TodoItem.State.DELETED, "", ""));
+			publish(item.next(TodoItem.State.DELETED, List.of(), ""));
 		}
 	}
 
@@ -150,7 +173,7 @@ public final class ShareSession {
 
 	/** ja: message は、mod を入れていない相手にもそのまま見える招待文。 */
 	public void invite(String name, String message) {
-		if (!canInvite(name) || name.equals(self)) {
+		if (!isPlainName(name) || name.equals(self)) {
 			return;
 		}
 		Member me = activate(self, 1);
