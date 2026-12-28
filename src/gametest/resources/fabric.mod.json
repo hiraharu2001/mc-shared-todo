@@ -6,6 +6,7 @@
 	"entrypoints": {
 		"fabric-client-gametest": ["io.github.hiraharu2001.sharedtodo.client.SharedTodoGameTest"]
 	},
+	"mixins": ["shared-todo-gametest.mixins.json"],
 	"depends": {
 		"shared-todo": "*"
 	}

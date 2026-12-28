@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.hiraharu2001.sharedtodo.core.FakeServer.Player;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -112,8 +113,8 @@ class ShareSessionTest {
 	@Test
 	void メンバーでない人の書き込みは無視する() {
 		Player a = server.join("Alice", new Board());
-		assertTrue(a.session.receive("Mallory", "[TODO] ☐ いたずら ‹abcde.1.1›"));
-		assertTrue(a.session.receive("Mallory", "[TODO] ‹+Mallory.9›"));
+		assertTrue(a.session.receive("Mallory", Wire.PREFIX + Wire.encode(new TodoItem("abcde", 1, 1, TodoItem.State.OPEN, List.of(), "いたずら"))));
+		assertTrue(a.session.receive("Mallory", Wire.PREFIX + Wire.encode(new Member("Mallory", 9, true))));
 		assertTrue(a.open().isEmpty());
 		assertFalse(a.board.isMember("Mallory"));
 	}
@@ -122,7 +123,7 @@ class ShareSessionTest {
 	void ふつうの会話は横取りしない() {
 		Player a = server.join("Alice", new Board());
 		assertFalse(a.session.receive("Bob", "[TODO] 牛乳を買う"));
-		assertFalse(a.session.receive("Bob", "☐ 木 ‹abcde.1.1›"));
+		assertFalse(a.session.receive("Bob", Wire.encode(new Member("Bob", 1, true))));
 	}
 
 	@Test
@@ -150,6 +151,147 @@ class ShareSessionTest {
 		assertSame(a, b);
 		assertEquals(List.of("Alice がいない間の項目", "Bob がいない間の項目"), a.open());
 		assertTrue(b.board.item(shared).isDone());
+	}
+
+	@Test
+	void 通信文が次々に捨てられても不在のあいだの変更が届く() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		for (int i = 0; i < 10; i++) {
+			a.session.delete(a.session.add("消した項目 " + i).id());
+		}
+		server.run(600);
+		server.quit(b);
+		server.run(20);
+		a.session.add("Bob がいない間の項目");
+		a.session.add("もう 1 件");
+		server.run(100);
+
+		// ja: 3 通に 1 通を、内容しだいで捨てる。
+		server.filter = message -> message.hashCode() % 3 == 0;
+		b = server.join("Bob", b.board);
+		server.run(4000);
+		assertSame(a, b);
+		assertEquals(List.of("Bob がいない間の項目", "もう 1 件"), b.open());
+	}
+
+	@Test
+	void 再会時には不在のあいだに変えた項目だけを送る() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		a.session.add("前からある項目");
+		server.run(100);
+		server.quit(b);
+		server.run(20);
+		a.session.add("Bob がいない間の項目");
+		server.log.clear();
+		b = server.join("Bob", b.board);
+		server.run(1000);
+		assertSame(a, b);
+		assertTrue(server.log.stream().noneMatch(line -> line.contains("前からある項目")), server.log.toString());
+	}
+
+	@Test
+	void 文面そのものが通らない項目は諦めてほかの項目を届ける() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		server.filter = message -> message.contains("禁句");
+		a.session.add("禁句を含む項目");
+		String fixed = a.session.add("禁句その 2").id();
+		a.session.add("ふつうの項目");
+		server.run(3000);
+		assertEquals(List.of("ふつうの項目"), b.open());
+		assertEquals(2, a.session.undelivered("Bob"));
+
+		int sent = server.log.size();
+		server.run(3000);
+		assertEquals(sent, server.log.size());
+
+		a.session.setText(fixed, "書き直した項目");
+		server.run(300);
+		assertEquals(List.of("ふつうの項目", "書き直した項目"), b.open());
+		assertEquals(1, a.session.undelivered("Bob"));
+	}
+
+	@Test
+	void 一部が伏せ字になった通信文は取り込まず送り直してもらう() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		server.mask = message -> message.replace("禁句", "##");
+		a.session.add("禁句を含む項目");
+		a.session.add("ふつうの項目");
+		server.run(3000);
+		assertEquals(List.of("ふつうの項目"), b.open());
+		assertEquals(1, a.session.undelivered("Bob"));
+	}
+
+	@Test
+	void 応答が途絶えたら送るのをやめて次のあいさつで再開する() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		ShareSession frozen = b.session;
+		b.session = null;
+		a.session.add("固まっている間の項目");
+		server.run(6000);
+		assertFalse(a.session.isConnected("Bob"));
+		int sent = server.log.size();
+		server.run(3000);
+		assertEquals(sent, server.log.size());
+
+		server.quit(b);
+		server.run(20);
+		b = server.join("Bob", frozen.board());
+		server.run(600);
+		assertSame(a, b);
+	}
+
+	@Test
+	void 前の版から引き継いだ食い違いも直る() {
+		List<String> common = List.of("‹+Alice.1›", "‹+Bob.1›", "☐ 前からある項目 ‹aaaaa.1.my70p990›");
+		List<String> ahead = new ArrayList<>(common);
+		ahead.add("☐ 届いていなかった項目 ‹bbbbb.1.my70p991›");
+		Player a = server.join("Alice", Board.fromLines(ahead));
+		Player b = server.join("Bob", Board.fromLines(common));
+		server.run(600);
+		assertEquals(2, b.open().size());
+		assertSame(a, b);
+	}
+
+	@Test
+	void 未達の覚えが失われていても最後の確認で直る() {
+		List<String> lines = List.of("‹+Alice.1›", "‹+Bob.1›");
+		Board ahead = Board.fromLines(lines);
+		Player a = server.join("Alice", ahead);
+		a.session.add("項目");
+		ahead.pendingFor("Bob").clear();
+		Board behind = Board.fromLines(lines);
+		behind.pendingFor("Alice").clear();
+		Player b = server.join("Bob", behind);
+		server.run(1500);
+		assertEquals(List.of("項目"), b.open());
+		assertSame(a, b);
+	}
+
+	@Test
+	void 会えなかった人の変更は先に会った人が伝える() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		Player c = server.join("Carol", new Board());
+		share(a, b);
+		share(a, c);
+		server.quit(c);
+		server.run(20);
+		a.session.add("Alice が足した項目");
+		server.run(100);
+		server.quit(a);
+		c = server.join("Carol", c.board);
+		server.run(600);
+		assertEquals(List.of("Alice が足した項目"), c.open());
 	}
 
 	@Test

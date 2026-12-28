@@ -16,31 +16,49 @@ import java.util.zip.CRC32;
 /** ja: 1 つのワールドのやることリストと、それを共有しているメンバー。 */
 public final class Board {
 	private static final String INVITED = "invited ";
+	private static final String PENDING = "pending ";
 
 	private final Map<String, Entry> entries = new TreeMap<>();
+	private final Map<String, Set<String>> pending = new TreeMap<>();
 	private final Set<String> invited = new TreeSet<>();
 
-	/** ja: 保存ファイルの中身。1 行に 1 件で、通信文と同じ書き方を使う。 */
+	/** ja: 保存ファイルの中身。1 行に 1 件。 */
 	public List<String> toLines() {
 		List<String> lines = new ArrayList<>();
 		entries.values().forEach(entry -> lines.add(entry.encode()));
 		invited.forEach(name -> lines.add(INVITED + name));
+		pending.forEach((name, keys) -> lines.add((PENDING + name + " " + String.join(" ", keys)).strip()));
 		return lines;
 	}
 
 	public static Board fromLines(List<String> lines) {
 		Board board = new Board();
 		for (String line : lines) {
-			if (line.startsWith(INVITED)) {
+			Entry entry = Entry.decode(line);
+			if (entry != null) {
+				board.merge(entry);
+			} else if (line.startsWith(INVITED)) {
 				board.invited.add(line.substring(INVITED.length()));
-			}
-			for (Wire.Token token : Wire.parse(Wire.PREFIX + line)) {
-				if (token instanceof Wire.Data(Entry entry)) {
-					board.merge(entry);
-				}
+			} else if (line.startsWith(PENDING)) {
+				List<String> words = List.of(line.substring(PENDING.length()).split(" "));
+				board.pending.put(words.getFirst(), new TreeSet<>(words.subList(1, words.size())));
 			}
 		}
+		board.pending.values().forEach(keys -> keys.retainAll(board.entries.keySet()));
 		return board;
+	}
+
+	/** ja: その相手が受け取ったと確かめられていない記録。記録のないメンバーには、すべてを未達として扱う。 */
+	Set<String> pendingFor(String name) {
+		return pending.computeIfAbsent(name, key -> new TreeSet<>(entries.keySet()));
+	}
+
+	void markAllPending(String name) {
+		pending.put(name, new TreeSet<>(entries.keySet()));
+	}
+
+	void forgetPending(String name) {
+		pending.remove(name);
 	}
 
 	public Collection<Entry> entries() {
@@ -101,6 +119,7 @@ public final class Board {
 	void forgetMembersExcept(String self) {
 		entries.values().removeIf(entry -> entry instanceof Member member && !member.name().equals(self));
 		invited.clear();
+		pending.clear();
 	}
 
 	String newItemId() {
@@ -111,11 +130,11 @@ public final class Board {
 		return id;
 	}
 
-	String digest() {
+	int digest() {
 		CRC32 crc = new CRC32();
 		for (Entry entry : entries.values()) {
 			crc.update((entry.key() + "." + entry.stamp() + ",").getBytes(StandardCharsets.UTF_8));
 		}
-		return Long.toString(crc.getValue(), 36);
+		return (int) crc.getValue();
 	}
 }

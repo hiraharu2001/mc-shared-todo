@@ -1,10 +1,17 @@
 package io.github.hiraharu2001.sharedtodo.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.sun.net.httpserver.HttpServer;
 import io.github.hiraharu2001.sharedtodo.core.ShareSession;
 import io.github.hiraharu2001.sharedtodo.core.TodoItem;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -15,11 +22,14 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerPlayer;
 
 public final class SharedTodoGameTest implements FabricClientGameTest {
 	private static final int PORT = 25599;
+	private static final int FILTER_PORT = 25598;
 	private static final int OTHER_PLAYER_TIMEOUT = 20 * 180;
-	private static final int SYNC_TIMEOUT = 20 * 30;
+	private static final int SYNC_TIMEOUT = 20 * 90;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -88,8 +98,42 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 		context.waitTicks(5);
 	}
 
+	/** ja: Realms のチャットフィルターの代わり。3 通に 1 通を丸ごと捨てさせる。 */
+	private static HttpServer startFilter(AtomicInteger dropped) {
+		try {
+			AtomicInteger received = new AtomicInteger();
+			HttpServer filter = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), FILTER_PORT), 0);
+			filter.createContext("/", exchange -> {
+				exchange.getRequestBody().readAllBytes();
+				boolean drop = exchange.getRequestURI().getPath().endsWith("chat") && received.incrementAndGet() % 3 == 0;
+				if (drop) {
+					dropped.incrementAndGet();
+				}
+				byte[] body = ("{\"response\":" + !drop + "}").getBytes(StandardCharsets.UTF_8);
+				exchange.sendResponseHeaders(200, body.length);
+				exchange.getResponseBody().write(body);
+				exchange.close();
+			});
+			filter.start();
+			return filter;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
 	private static void host(ClientGameTestContext context) {
+		AtomicInteger dropped = new AtomicInteger();
+		HttpServer filter = startFilter(dropped);
+		try {
+			host(context, dropped);
+		} finally {
+			filter.stop(0);
+		}
+	}
+
+	private static void host(ClientGameTestContext context, AtomicInteger dropped) {
 		Properties properties = new Properties();
+		properties.setProperty("text-filtering-config", "{\"apiServer\":\"http://localhost:" + FILTER_PORT + "\",\"apiKey\":\"test\"}");
 		properties.setProperty("max-players", "2");
 		properties.setProperty("white-list", "false");
 		properties.setProperty("server-port", Integer.toString(PORT));
@@ -100,6 +144,12 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 				session().add("ダイヤを掘る");
 			});
 			context.waitFor(minecraft -> minecraft.getConnection().getPlayerInfo("Guest") != null, OTHER_PLAYER_TIMEOUT);
+			server.runOnServer(minecraft -> {
+				ServerPlayer player = minecraft.getPlayerList().getPlayerByName("Host");
+				ClientInformation old = player.clientInformation();
+				player.updateOptions(new ClientInformation(old.language(), old.viewDistance(), old.chatVisibility(), old.chatColors(),
+						old.modelCustomisation(), old.mainHand(), true, old.allowsListing(), old.particleStatus()));
+			});
 
 			context.getInput().pressKey(InputConstants.KEY_J);
 			context.waitForScreen(TodoScreen.class);
@@ -131,6 +181,8 @@ public final class SharedTodoGameTest implements FabricClientGameTest {
 			context.waitFor(minecraft -> minecraft.getConnection().getPlayerInfo("Guest") == null, SYNC_TIMEOUT);
 			context.runOnClient(minecraft -> session().add("留守中に足した項目"));
 			waitUntil(context, session -> open(session).contains("届いたよ"), OTHER_PLAYER_TIMEOUT);
+			check(dropped.get() > 0, "フィルターが 1 通も捨てていない");
+			screenshotWithoutToasts(context, "host-after-reunion");
 			context.runOnClient(minecraft -> session().leave());
 			context.waitFor(minecraft -> minecraft.getConnection().getPlayerInfo("Guest") == null, SYNC_TIMEOUT);
 		}

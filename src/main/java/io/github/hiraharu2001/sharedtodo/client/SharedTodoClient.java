@@ -19,6 +19,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.PlayerChatMessage;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
@@ -54,6 +55,8 @@ public final class SharedTodoClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(SharedTodoClient::tick);
 		ClientReceiveMessageEvents.ALLOW_CHAT.register((shown, message, sender, type, time) ->
 				message == null || sender == null || !consume(sender.name(), message));
+		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) ->
+				session == null || !isFilteredNotice(message) || !session.onFiltered());
 	}
 
 	private static void open(ClientPacketListener connection, Minecraft minecraft) {
@@ -127,13 +130,26 @@ public final class SharedTodoClient implements ClientModInitializer {
 	}
 
 	private static boolean consume(String sender, PlayerChatMessage message) {
-		if (session == null || !ShareSession.isWireMessage(message.signedContent())) {
+		if (session == null) {
 			return false;
 		}
-		// ja: フィルターで一部が伏せられた文面は、取り込むと伏せ字のままほかの人へ広まるため、使わずに捨てる。
-		if (!sender.equals(session.self()) && message.filterMask().isEmpty()) {
-			session.receive(sender, message.signedContent());
+		String content = message.signedContent();
+		if (sender.equals(session.self())) {
+			return session.onEcho(content);
+		}
+		if (!ShareSession.isWireMessage(content)) {
+			return false;
+		}
+		if (message.filterMask().isEmpty()) {
+			session.receive(sender, content);
+		} else {
+			session.receiveMasked(sender, message.filterMask().apply(content));
 		}
 		return true;
+	}
+
+	/** ja: 送った通信文がフィルターで捨てられたという、サーバーからの知らせ。 */
+	private static boolean isFilteredNotice(Component message) {
+		return message.getContents() instanceof TranslatableContents contents && contents.getKey().equals("chat.filtered_full");
 	}
 }

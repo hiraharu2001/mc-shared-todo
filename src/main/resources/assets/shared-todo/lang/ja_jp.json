@@ -37,6 +37,7 @@
 	"shared-todo.share.hint": "相手にもこの mod が必要です",
 	"shared-todo.share.alone": "ほかのプレイヤーがいません",
 	"shared-todo.share.connected": "共有中",
+	"shared-todo.share.undelivered": "フィルターで届かない変更が %s 件",
 	"shared-todo.share.waiting": "オンライン（mod の応答待ち）",
 	"shared-todo.share.offline": "オフライン",
 	"shared-todo.share.invited": "招待中",

@@ -3,21 +3,22 @@ package io.github.hiraharu2001.sharedtodo.core;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * ja: 1 回の接続のあいだ、メンバーのクライアントと直接やり取りしてリストをそろえる。
- * サーバーには何も置けない前提なので、変更はその場にいるメンバーへ送り、
- * いなかった人とは次に居合わせたときに hello → have → 差分の順で突き合わせる。
+ * サーバーには何も置けず、送った通信文がフィルターで捨てられることもある。
+ * そのため、相手から受領が返るまでの変更を相手ごとに覚えておき、届くまで送り直す。
  */
 public final class ShareSession {
 	/** ja: バニラのサーバーは 1 コマンドごとに 20 を足し、毎 tick 1 を引き、200 に達すると切断する。 */
@@ -28,10 +29,17 @@ public final class ShareSession {
 	private static final int HELLO_AFTER_JOIN = 40;
 	/** ja: 後から来た人は自分から hello を送ってくる。届かなかったときだけこちらから送る。 */
 	private static final int HELLO_TO_LATECOMER = 300;
+	private static final int HELLO_RETRY = 200;
+	private static final int MAX_HELLOS = 3;
+
+	/** ja: 相手も送信を絞っているため、受領が返るまでに数秒かかることがある。 */
+	private static final int ACK_TIMEOUT = 300;
+	private static final int MAX_TRIES = 8;
+	private static final int MAX_SILENCE = 4;
+	private static final int MAX_BATCH = 32;
 
 	private static final Pattern NAME = Pattern.compile("\\w{1,16}");
-	private static final Pattern INVITE = Pattern.compile("([0-9a-z]{1,5})\\.([0-9a-z]{1,5})");
-	private static final Pattern HAVE = Pattern.compile("(\\d{1,3})/(\\d{1,3}):(.*)");
+	private static final Pattern INVITE = Pattern.compile("(\\d{1,7}) (\\d{1,7})");
 
 	public interface Port {
 		/** ja: 自分を含むオンラインのプレイヤー名。 */
@@ -51,14 +59,51 @@ public final class ShareSession {
 	private record Invite(int inviterRev, int inviteeRev) {
 	}
 
-	private static final class Outbox {
-		final Deque<String> controls = new ArrayDeque<>();
-		final Set<String> dirtyKeys = new LinkedHashSet<>();
+	/** ja: digest は送る時点の内容で作り直す。 */
+	private record Control(String verb, String argument, int tries) {
+		static final String RAW = "";
+
+		boolean carriesDigest() {
+			return verb.equals("hello") || verb.equals("hi") || verb.equals("check");
+		}
 	}
 
-	private static final class HaveParts {
-		int total;
-		final Map<Integer, String> parts = new HashMap<>();
+	private static final class Packet {
+		final String peer;
+		final List<Control> controls = new ArrayList<>();
+		final Map<String, String> stamps = new HashMap<>();
+		int number;
+		long sentAt;
+		boolean settled;
+
+		Packet(String peer) {
+			this.peer = peer;
+		}
+	}
+
+	private static final class Peer {
+		final Deque<Control> controls = new ArrayDeque<>();
+		final Map<String, Integer> failures = new HashMap<>();
+		Packet inFlight;
+		int lastNumber = ThreadLocalRandom.current().nextInt(100, 900);
+		int batch = MAX_BATCH;
+		int silence;
+		int hellos;
+		long helloAt = -1;
+		boolean verify;
+		boolean resentAll;
+
+		void restart() {
+			failures.clear();
+			inFlight = null;
+			batch = MAX_BATCH;
+			silence = 0;
+			resentAll = false;
+		}
+
+		boolean isBlocked(String key) {
+			return failures.getOrDefault(key, 0) >= MAX_TRIES;
+		}
 	}
 
 	private final String self;
@@ -68,11 +113,15 @@ public final class ShareSession {
 
 	private final Map<String, Invite> invites = new LinkedHashMap<>();
 	private final Set<String> connected = new HashSet<>();
-	private final Set<String> greeted = new HashSet<>();
 	private final Set<String> refused = new HashSet<>();
-	private final Map<String, Long> helloAt = new HashMap<>();
-	private final Map<String, HaveParts> haves = new HashMap<>();
-	private final Map<String, Outbox> outboxes = new LinkedHashMap<>();
+	private final Map<String, Peer> peers = new LinkedHashMap<>();
+	private final Map<String, Packet> recentlySent = new LinkedHashMap<>() {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Packet> eldest) {
+			return size() > 16;
+		}
+	};
+	private Packet lastEcho;
 	private Set<String> lastOnline;
 	private long now;
 	private double tokens = MAX_BURST;
@@ -94,6 +143,12 @@ public final class ShareSession {
 
 	public boolean isConnected(String name) {
 		return connected.contains(name);
+	}
+
+	/** ja: 何度送っても捨てられ、いまのところ相手に届いていない記録の数。 */
+	public int undelivered(String name) {
+		Peer peer = peers.get(name);
+		return peer == null || !board.isMember(name) ? 0 : (int) board.pendingFor(name).stream().filter(peer::isBlocked).count();
 	}
 
 	public Collection<String> pendingInvites() {
@@ -179,8 +234,8 @@ public final class ShareSession {
 		Member me = activate(self, 1);
 		Member known = board.member(name);
 		board.invited().add(name);
-		String token = new Wire.Control("invite", rev36(me.rev()) + "." + rev36(known == null ? 0 : known.rev())).encode();
-		outbox(name).controls.add(TodoItem.cleanText(message) + " " + token);
+		String token = Wire.control("invite", me.rev() + " " + (known == null ? 0 : known.rev()));
+		enqueue(name, Control.RAW, TodoItem.cleanText(message) + " " + token);
 		listener.changed();
 	}
 
@@ -201,8 +256,12 @@ public final class ShareSession {
 		board.invited().remove(name);
 		Member member = board.member(name);
 		if (member != null && member.active()) {
-			publish(new Member(name, member.rev() + 1, false));
-			connected.remove(name);
+			Member removed = new Member(name, member.rev() + 1, false);
+			publish(removed);
+			forget(name);
+			if (lastOnline != null && lastOnline.contains(name)) {
+				enqueue(name, Control.RAW, Wire.encode(removed));
+			}
 		}
 		listener.changed();
 	}
@@ -213,17 +272,18 @@ public final class ShareSession {
 			return;
 		}
 		Member left = new Member(self, me.rev() + 1, false);
-		outboxes.clear();
-		for (String peer : connected) {
-			outbox(peer).controls.add(left.encode());
-		}
+		Set<String> audience = Set.copyOf(connected);
 		board.merge(left);
 		detach();
+		for (String name : audience) {
+			enqueue(name, Control.RAW, Wire.encode(left));
+		}
 	}
 
 	public void tick() {
 		if (now % POLL_TICKS == 0) {
 			pollOnline();
+			dropSilentPackets();
 		}
 		now++;
 		tokens = Math.min(MAX_BURST, tokens + 1.0 / TICKS_PER_MESSAGE);
@@ -234,21 +294,83 @@ public final class ShareSession {
 
 	/** ja: この mod の通信文なら処理して true を返す。 */
 	public boolean receive(String from, String message) {
-		var received = Wire.parse(message);
+		List<Wire.Token> received = Wire.parse(message);
 		for (Wire.Token token : received) {
 			switch (token) {
-				case Wire.Control(String verb, String argument) when verb.equals("invite") -> onInvite(from, argument);
-				case Wire.Control(String verb, String argument) when verb.equals("have") -> onHave(from, argument);
-				case Wire.Control(String verb, String argument) -> onGreeting(from, argument, verb.equals("hello"));
+				case Wire.Control(String verb, String argument) -> onControl(from, verb, argument);
 				case Wire.Data(Entry entry) -> onEntry(from, entry);
 			}
 		}
 		return !received.isEmpty();
 	}
 
-	/** ja: 自分が送った通信文が、サーバーから控えとして返ってきたものかを見分ける。 */
+	/**
+	 * ja: フィルターで一部が伏せられた通信文を受け取った。取り込むと伏せ字のままほかの人へ広まるため、
+	 * 中身は使わずに、届かなかったことだけを送り手へ返す。
+	 */
+	public void receiveMasked(String from, String masked) {
+		for (Wire.Token token : Wire.parse(masked)) {
+			if (token instanceof Wire.Control(String verb, String argument) && verb.equals("n") && board.isMember(from)) {
+				enqueue(from, "no", argument);
+			}
+		}
+	}
+
+	/** ja: 自分の発言が、サーバーから控えとして返ってきた。この mod の通信文なら true を返す。 */
+	public boolean onEcho(String message) {
+		lastEcho = recentlySent.remove(message);
+		return isWireMessage(message);
+	}
+
+	/** ja: 直前の控えが相手に届かなかったと、サーバーが知らせてきた。この mod の通信文のことなら true を返す。 */
+	public boolean onFiltered() {
+		Packet packet = lastEcho;
+		lastEcho = null;
+		if (packet == null) {
+			return false;
+		}
+		fail(packet);
+		return true;
+	}
+
 	public static boolean isWireMessage(String message) {
 		return !Wire.parse(message).isEmpty();
+	}
+
+	private void onControl(String from, String verb, String argument) {
+		if (verb.equals("invite")) {
+			onInvite(from, argument);
+			return;
+		}
+		if (verb.equals("hello") || verb.equals("hi")) {
+			onGreeting(from, argument, verb.equals("hello"));
+			return;
+		}
+		if (!board.isMember(from)) {
+			return;
+		}
+		Peer peer = peer(from);
+		switch (verb) {
+			case "n" -> enqueue(from, "ok", argument);
+			case "ok" -> {
+				if (isInFlight(peer, argument)) {
+					onDelivered(from, peer);
+				}
+			}
+			case "no" -> {
+				if (isInFlight(peer, argument)) {
+					fail(peer.inFlight);
+				}
+			}
+			case "check" -> onCheck(from, peer, argument);
+			case "all" -> resendAll(from, peer);
+			default -> {
+			}
+		}
+	}
+
+	private static boolean isInFlight(Peer peer, String number) {
+		return peer.inFlight != null && number.equals(Integer.toString(peer.inFlight.number));
 	}
 
 	private void onInvite(String from, String argument) {
@@ -256,7 +378,7 @@ public final class ShareSession {
 		if (!m.matches()) {
 			return;
 		}
-		Invite invite = new Invite(Integer.parseInt(m.group(1), 36), Integer.parseInt(m.group(2), 36));
+		Invite invite = new Invite(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
 		// ja: 互いに招待し合った場合と、相手がデータを失って招待し直した場合は、改めて尋ねない。
 		if (board.isMember(from) || board.invited().contains(from)) {
 			join(from, invite);
@@ -270,6 +392,7 @@ public final class ShareSession {
 		int myRev = Math.max(me == null ? 0 : me.rev(), invite.inviteeRev()) + 1;
 		publish(new Member(self, myRev, true));
 		activate(inviter, invite.inviterRev());
+		board.markAllPending(inviter);
 		board.invited().remove(inviter);
 		invites.remove(inviter);
 		hello(inviter);
@@ -279,21 +402,23 @@ public final class ShareSession {
 	private void onGreeting(String from, String digest, boolean reply) {
 		if (board.invited().remove(from)) {
 			activate(from, 1);
+			board.markAllPending(from);
 		}
 		if (!board.isMember(from)) {
 			refuse(from);
 			return;
 		}
+		Peer peer = peer(from);
 		connected.add(from);
-		greeted.add(from);
-		helloAt.remove(from);
-		String mine = board.digest();
+		peer.restart();
+		peer.hellos = 0;
+		peer.helloAt = -1;
 		if (reply) {
-			outbox(from).controls.add(new Wire.Control("hi", mine).encode());
+			enqueue(from, "hi", "");
 		}
-		if (!mine.equals(digest)) {
-			haves.remove(from);
-			outbox(from).controls.addAll(Wire.encodeHave(board));
+		peer.verify = !Wire.matchesDigest(digest, board.digest());
+		if (!peer.verify) {
+			board.pendingFor(from).clear();
 		}
 		listener.changed();
 	}
@@ -301,54 +426,44 @@ public final class ShareSession {
 	/** ja: 抜けた・外されたことを知らずに話しかけてきた相手へ、その記録を返す。 */
 	private void refuse(String from) {
 		Member me = board.member(self);
-		Member them = board.member(from);
-		if ((me == null || me.active()) && them == null || !refused.add(from)) {
-			return;
-		}
-		if (me != null && !me.active()) {
-			outbox(from).controls.add(me.encode());
-		} else if (them != null) {
-			outbox(from).controls.add(them.encode());
+		Member record = me != null && !me.active() ? me : board.member(from);
+		if (record != null && refused.add(from)) {
+			enqueue(from, Control.RAW, Wire.encode(record));
 		}
 	}
 
-	private void onHave(String from, String argument) {
-		Matcher m = HAVE.matcher(argument);
-		if (!board.isMember(from) || !m.matches()) {
-			return;
-		}
-		int index = Integer.parseInt(m.group(1));
-		int total = Integer.parseInt(m.group(2));
-		HaveParts have = haves.computeIfAbsent(from, name -> new HaveParts());
-		if (index == 1 || have.total != total) {
-			have.parts.clear();
-			have.total = total;
-		}
-		have.parts.put(index, m.group(3));
-		if (have.parts.size() < total) {
-			return;
-		}
-		haves.remove(from);
-		Map<String, String> theirs = new HashMap<>();
-		for (String part : String.join(",", have.parts.values()).split(",")) {
-			int dot = part.indexOf('.');
-			if (dot > 0) {
-				theirs.put(part.substring(0, dot), part.substring(dot + 1));
+	private void onDelivered(String from, Peer peer) {
+		Packet packet = peer.inFlight;
+		packet.settled = true;
+		peer.inFlight = null;
+		peer.silence = 0;
+		peer.batch = Math.min(MAX_BATCH, peer.batch * 2);
+		Set<String> pending = board.pendingFor(from);
+		packet.stamps.forEach((key, stamp) -> {
+			peer.failures.remove(key);
+			Entry entry = board.get(key);
+			if (entry == null || entry.stamp().equals(stamp)) {
+				pending.remove(key);
 			}
-		}
-		for (Entry entry : board.entries()) {
-			String stamp = theirs.get(entry.key());
-			if (stamp == null || !stamp.equals(entry.stamp()) && revOf(stamp) <= entry.rev()) {
-				outbox(from).dirtyKeys.add(entry.key());
-			}
+		});
+		listener.changed();
+	}
+
+	/** ja: 送り終えた相手が、そろったかを尋ねてきた。どちらにも未達がないのに違えば、覚えが壊れているので送り直す。 */
+	private void onCheck(String from, Peer peer, String digest) {
+		if (Wire.matchesDigest(digest, board.digest())) {
+			board.pendingFor(from).clear();
+			listener.changed();
+		} else if (board.pendingFor(from).isEmpty() && !peer.resentAll) {
+			enqueue(from, "all", "");
+			resendAll(from, peer);
 		}
 	}
 
-	private static int revOf(String stamp) {
-		try {
-			return Integer.parseInt(stamp.substring(0, stamp.length() - 3), 36);
-		} catch (IndexOutOfBoundsException | NumberFormatException e) {
-			return 0;
+	private void resendAll(String name, Peer peer) {
+		if (!peer.resentAll) {
+			peer.resentAll = true;
+			board.markAllPending(name);
 		}
 	}
 
@@ -358,22 +473,32 @@ public final class ShareSession {
 		}
 		if (entry instanceof Member member && !member.active()) {
 			if (member.name().equals(self)) {
-				outboxes.clear();
 				detach();
 				listener.removed(from);
 				return;
 			}
-			connected.remove(member.name());
+			forget(member.name());
+		}
+		board.pendingFor(from).remove(entry.key());
+		for (String name : board.membersExcept(self)) {
+			// ja: つながっている人へは変更した本人が送る。いない人へは、先に会った人が伝える。
+			if (!name.equals(from) && !connected.contains(name)) {
+				board.pendingFor(name).add(entry.key());
+			}
 		}
 		listener.changed();
+	}
+
+	private void forget(String name) {
+		connected.remove(name);
+		peers.remove(name);
+		board.forgetPending(name);
 	}
 
 	private void detach() {
 		board.forgetMembersExcept(self);
 		connected.clear();
-		greeted.clear();
-		helloAt.clear();
-		haves.clear();
+		peers.clear();
 		listener.changed();
 	}
 
@@ -389,37 +514,44 @@ public final class ShareSession {
 
 	private void publish(Entry entry) {
 		board.merge(entry);
-		for (String peer : connected) {
-			outbox(peer).dirtyKeys.add(entry.key());
+		for (String name : board.membersExcept(self)) {
+			board.pendingFor(name).add(entry.key());
+			if (peers.get(name) instanceof Peer peer) {
+				peer.failures.remove(entry.key());
+			}
 		}
 		listener.changed();
 	}
 
 	private void hello(String name) {
-		greeted.add(name);
-		helloAt.remove(name);
-		outbox(name).controls.add(new Wire.Control("hello", board.digest()).encode());
+		Peer peer = peer(name);
+		peer.hellos++;
+		peer.helloAt = -1;
+		enqueue(name, "hello", "");
 	}
 
-	private Outbox outbox(String name) {
-		return outboxes.computeIfAbsent(name, key -> new Outbox());
+	private Peer peer(String name) {
+		return peers.computeIfAbsent(name, key -> new Peer());
+	}
+
+	private void enqueue(String name, String verb, String argument) {
+		peer(name).controls.add(new Control(verb, argument, 0));
 	}
 
 	private void pollOnline() {
 		Set<String> online = port.online();
 		boolean someoneLeft = connected.retainAll(online);
-		greeted.retainAll(online);
 		refused.retainAll(online);
-		helloAt.keySet().retainAll(online);
-		haves.keySet().retainAll(online);
-		outboxes.keySet().retainAll(online);
+		peers.keySet().retainAll(online);
 		boolean inviterLeft = invites.keySet().retainAll(online);
 		for (String name : board.membersExcept(self)) {
-			if (!online.contains(name) || greeted.contains(name)) {
+			if (!online.contains(name) || connected.contains(name)) {
 				continue;
 			}
-			long due = helloAt.computeIfAbsent(name, key -> now + helloDelay(key));
-			if (due <= now) {
+			Peer peer = peer(name);
+			if (peer.helloAt < 0) {
+				peer.helloAt = now + (peer.hellos > 0 ? HELLO_RETRY : helloDelay(name));
+			} else if (peer.helloAt <= now && peer.hellos < MAX_HELLOS) {
 				hello(name);
 			}
 		}
@@ -440,51 +572,124 @@ public final class ShareSession {
 		return self.compareTo(name) < 0 ? 20 : 100;
 	}
 
-	private boolean sendNext() {
-		for (String peer : List.copyOf(outboxes.keySet())) {
-			Outbox box = outboxes.remove(peer);
-			String message = pack(box);
-			if (!box.controls.isEmpty() || !box.dirtyKeys.isEmpty()) {
-				outboxes.put(peer, box);
+	private void dropSilentPackets() {
+		for (var entry : List.copyOf(peers.entrySet())) {
+			Peer peer = entry.getValue();
+			if (peer.inFlight == null || now - peer.inFlight.sentAt < ACK_TIMEOUT) {
+				continue;
 			}
+			fail(peer.inFlight);
+			if (++peer.silence >= MAX_SILENCE) {
+				// ja: 相手の mod が応えなくなった。改めて hello から始める。
+				peer.restart();
+				connected.remove(entry.getKey());
+				listener.changed();
+			}
+		}
+	}
+
+	/** ja: 届かなかった記録を小さく分けて送り直す。1 件だけでも捨てられ続けるなら、その文面が原因なので諦める。 */
+	private void fail(Packet packet) {
+		Peer peer = peers.get(packet.peer);
+		if (packet.settled || peer == null) {
+			return;
+		}
+		packet.settled = true;
+		for (Control control : packet.controls.reversed()) {
+			if (control.tries() + 1 < MAX_TRIES) {
+				peer.controls.addFirst(new Control(control.verb(), control.argument(), control.tries() + 1));
+			}
+		}
+		if (peer.inFlight != packet) {
+			return;
+		}
+		peer.inFlight = null;
+		if (packet.stamps.size() > 1) {
+			peer.batch = packet.stamps.size() / 2;
+			return;
+		}
+		packet.stamps.keySet().forEach(key -> peer.failures.merge(key, 1, Integer::sum));
+		listener.changed();
+	}
+
+	private boolean sendNext() {
+		Set<String> online = port.online();
+		for (String name : List.copyOf(peers.keySet())) {
+			// ja: 抜けた直後の相手へ /msg を送ると、チャット欄にエラーが出る。
+			if (!online.contains(name)) {
+				continue;
+			}
+			Peer peer = peers.remove(name);
+			peers.put(name, peer);
+			Packet packet = new Packet(name);
+			String message = pack(packet, peer);
 			if (message != null) {
-				port.send(peer, message);
+				packet.sentAt = now;
+				recentlySent.put(message, packet);
+				port.send(name, message);
 				return true;
 			}
 		}
 		return false;
 	}
 
-	private String pack(Outbox box) {
+	private String pack(Packet packet, Peer peer) {
 		StringBuilder message = new StringBuilder(Wire.PREFIX);
-		while (!box.controls.isEmpty() && message.length() + 1 + box.controls.peek().length() <= Wire.MAX_MESSAGE) {
-			append(message, box.controls.poll());
+		List<String> keys = sendableKeys(packet.peer, peer);
+		if (keys.isEmpty() && peer.verify && peer.inFlight == null && connected.contains(packet.peer) && board.pendingFor(packet.peer).isEmpty()) {
+			peer.verify = false;
+			peer.controls.add(new Control("check", "", 0));
 		}
-		if (box.controls.isEmpty()) {
-			var keys = box.dirtyKeys.iterator();
-			while (keys.hasNext()) {
-				Entry entry = board.get(keys.next());
-				if (entry != null) {
-					String encoded = entry.encode();
-					if (message.length() + 1 + encoded.length() > Wire.MAX_MESSAGE) {
-						break;
-					}
-					append(message, encoded);
-				}
-				keys.remove();
+		while (!peer.controls.isEmpty()) {
+			Control control = peer.controls.peek();
+			String argument = control.carriesDigest() ? Wire.encodeDigest(board.digest()) : control.argument();
+			if (!append(message, control.verb().equals(Control.RAW) ? argument : Wire.control(control.verb(), argument))) {
+				break;
 			}
+			packet.controls.add(peer.controls.poll());
+		}
+		if (peer.controls.isEmpty() && !keys.isEmpty()) {
+			packAll(message, packet, peer, keys);
 		}
 		return message.length() == Wire.PREFIX.length() ? null : message.toString();
 	}
 
-	private static void append(StringBuilder message, String part) {
-		if (message.length() > Wire.PREFIX.length()) {
-			message.append(' ');
+	private void packAll(StringBuilder message, Packet packet, Peer peer, List<String> keys) {
+		int start = message.length();
+		if (!append(message, Wire.control("n", Integer.toString(peer.lastNumber + 1)))) {
+			return;
 		}
-		message.append(part);
+		for (String key : keys) {
+			Entry entry = board.get(key);
+			if (packet.stamps.size() >= peer.batch || !append(message, Wire.encode(entry))) {
+				break;
+			}
+			packet.stamps.put(key, entry.stamp());
+		}
+		if (packet.stamps.isEmpty()) {
+			message.setLength(start);
+			return;
+		}
+		packet.number = ++peer.lastNumber;
+		peer.inFlight = packet;
 	}
 
-	private static String rev36(int rev) {
-		return Integer.toString(rev, 36);
+	private List<String> sendableKeys(String name, Peer peer) {
+		if (!connected.contains(name) || peer.inFlight != null) {
+			return List.of();
+		}
+		return board.pendingFor(name).stream()
+				.filter(key -> board.get(key) != null && !peer.isBlocked(key))
+				.sorted(Comparator.comparingInt(key -> peer.failures.getOrDefault(key, 0)))
+				.toList();
+	}
+
+	private static boolean append(StringBuilder message, String part) {
+		int space = message.length() > Wire.PREFIX.length() ? 1 : 0;
+		if (message.length() + space + part.length() > Wire.MAX_MESSAGE) {
+			return false;
+		}
+		message.append(space == 1 ? " " : "").append(part);
+		return true;
 	}
 }

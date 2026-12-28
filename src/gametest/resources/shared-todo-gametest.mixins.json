@@ -1,0 +1,9 @@
+{
+	"required": true,
+	"package": "io.github.hiraharu2001.sharedtodo.gametest.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": ["MessageArgumentMixin"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
