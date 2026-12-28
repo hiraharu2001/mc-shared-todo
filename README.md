@@ -1,6 +1,22 @@
-# mc-shared-todo
+<p align="center">
+  <img src="src/main/resources/assets/shared-todo/icon.png" width="96" alt="">
+</p>
 
-一緒に Minecraft を遊ぶ人と、やることリストを共有するための mod。Realms のように、サーバーへ mod を入れられない場所でも使える。
+<h1 align="center">Shared Todo</h1>
+
+<p align="center">
+  一緒に Minecraft を遊ぶ人と、やることリストを共有する mod。<br>
+  サーバーに何も入れないので、<b>Realms でも使える</b>。
+</p>
+
+![Alice が足した項目が Bob の画面に出て、Bob が作業中にすると Alice の画面でも変わる](docs/images/demo.gif)
+
+<p align="center"><sub>Alice が足した項目が、Bob の画面の右上に出る。Bob が取りかかると、Alice にも伝わる。</sub></p>
+
+| やることを書く、終える | 担当を決める | 遊びながら見る |
+| ---- | ---- | ---- |
+| ![やることリストの画面](docs/images/list.png) | ![担当者を選ぶ画面](docs/images/assign.png) | ![右上の表示と、大きさを変える画面](docs/images/size.png) |
+| 作業中のものが一番上に並ぶ | 1 つの項目を何人かで受け持てる | 右上の一覧は、大きさを変えられる |
 
 対応: Minecraft Java 版 26.4.1 / Fabric Loader 0.20.1 以上 / Fabric API
 
