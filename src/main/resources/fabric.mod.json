@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "shared-todo",
+	"version": "${version}",
+	"name": "Shared Todo",
+	"description": "Share a to-do list with the people you play with. Client-side only, so it also works on Realms.",
+	"authors": ["hiraharu2001"],
+	"contact": {
+		"sources": "https://github.com/hiraharu2001/mc-shared-todo"
+	},
+	"icon": "assets/shared-todo/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["io.github.hiraharu2001.sharedtodo.client.SharedTodoClient"]
+	},
+	"mixins": ["shared-todo.mixins.json"],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
