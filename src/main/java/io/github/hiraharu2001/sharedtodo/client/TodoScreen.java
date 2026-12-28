@@ -26,10 +26,10 @@ import net.minecraft.util.FormattedCharSequence;
 import org.jspecify.annotations.Nullable;
 
 final class TodoScreen extends PanelScreen {
-	private static final WidgetSprites UNCHECKED = sprites("widget/checkbox", "widget/checkbox_highlighted");
-	private static final WidgetSprites CHECKED = sprites("widget/checkbox_selected", "widget/checkbox_selected_highlighted");
+	static final WidgetSprites UNCHECKED = sprites("widget/checkbox", "widget/checkbox_highlighted");
+	static final WidgetSprites CHECKED = sprites("widget/checkbox_selected", "widget/checkbox_selected_highlighted");
 	private static final WidgetSprites DELETE = sprites("widget/cross_button", "widget/cross_button_highlighted");
-	private static final WidgetSprites CLAIM = sprites("friends/profile", "friends/profile_highlighted");
+	private static final WidgetSprites ASSIGN = sprites("friends/profile", "friends/profile_highlighted");
 	private static final WidgetSprites SHARE = sprites("friends/friends", "friends/friends");
 	private static final WidgetSprites HUD_SHOWN = sprites("friends/presence_all", "friends/presence_all");
 	private static final WidgetSprites HUD_HIDDEN = sprites("friends/presence_none", "friends/presence_none");
@@ -53,7 +53,7 @@ final class TodoScreen extends PanelScreen {
 		super(Component.translatable("shared-todo.title"), session);
 	}
 
-	private static WidgetSprites sprites(String normal, String highlighted) {
+	static WidgetSprites sprites(String normal, String highlighted) {
 		return new WidgetSprites(Identifier.withDefaultNamespace(normal), Identifier.withDefaultNamespace(highlighted));
 	}
 
@@ -136,11 +136,13 @@ final class TodoScreen extends PanelScreen {
 	void refresh() {
 		arrange();
 		Board board = session.board();
+		List<TodoItem> doing = board.items(TodoItem.State.DOING);
 		List<TodoItem> open = board.items(TodoItem.State.OPEN);
 		List<TodoItem> done = board.items(TodoItem.State.DONE);
 		// ja: 新しく足したものと、終えたばかりのものを上に出す。
 		Map<String, ItemRow> next = new HashMap<>();
 		List<Row> rows = new ArrayList<>();
+		doing.reversed().forEach(item -> rows.add(rowFor(item, next)));
 		open.reversed().forEach(item -> rows.add(rowFor(item, next)));
 		if (!done.isEmpty()) {
 			rows.add(new DoneHeader(done.size()));
@@ -258,14 +260,17 @@ final class TodoScreen extends PanelScreen {
 	private final class ItemRow extends Row {
 		private static final int CHECKBOX = 17;
 		private static final int DELETE_SIZE = 14;
+		private static final int DOING_SIZE = 16;
+		private static final int FACES_WIDTH = PlayerFaces.rowWidth(FACE);
 		private static final int TEXT_LEFT = CHECKBOX + 6;
-		private static final int TEXT_WIDTH = CONTENT_WIDTH - 8 - TEXT_LEFT - FACE - DELETE_SIZE - 14;
+		private static final int TEXT_WIDTH = CONTENT_WIDTH - 8 - TEXT_LEFT - DOING_SIZE - FACES_WIDTH - DELETE_SIZE - 18;
 
 		private final TodoItem item;
 		private final IconButton checkbox;
 		private final @Nullable EditBox editor;
 		private final AbstractWidget body;
-		private final AssigneeButton assignee;
+		private final DoingButton doing;
+		private final AssigneesButton assignees;
 		private final IconButton delete;
 
 		ItemRow(TodoItem item, boolean edit) {
@@ -283,7 +288,9 @@ final class TodoScreen extends PanelScreen {
 				editor = null;
 				body = add(new TextButton(item));
 			}
-			assignee = add(new AssigneeButton(item));
+			doing = add(new DoingButton(item));
+			doing.setVisible(!item.isDone());
+			assignees = add(new AssigneesButton(item));
 			delete = add(new IconButton(DELETE_SIZE, DELETE_SIZE, false, () -> DELETE,
 					Component.translatable("shared-todo.item.delete", item.text()), () -> session.delete(item.id())));
 		}
@@ -301,15 +308,22 @@ final class TodoScreen extends PanelScreen {
 			if (active) {
 				graphics.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight() - 1, 0x18FFFFFF);
 			}
+			if (item.isDoing()) {
+				graphics.fill(getX(), getY(), getX() + 1, getY() + getHeight() - 1, GOLD);
+			}
 			int middle = getY() + (getHeight() - 1) / 2;
 			int right = getX() + getWidth();
 			place(checkbox, getX() + 2, middle - CHECKBOX / 2, graphics);
 			place(body, getX() + TEXT_LEFT, middle - body.getHeight() / 2, graphics);
 			// ja: 置き場所は毎回決める。描かないだけでも、キーボードでの移動先としては生きている。
-			assignee.setPosition(right - DELETE_SIZE - FACE - 8, middle - FACE / 2);
+			assignees.setPosition(right - DELETE_SIZE - 2 - 6 - FACES_WIDTH, middle - FACE / 2);
+			doing.setPosition(assignees.getX() - 4 - DOING_SIZE, middle - DOING_SIZE / 2);
 			delete.setPosition(right - DELETE_SIZE - 2, middle - DELETE_SIZE / 2);
-			if (active || !item.assignee().isEmpty()) {
-				assignee.extractRenderState(graphics);
+			if (active || item.isDoing()) {
+				doing.extractRenderState(graphics);
+			}
+			if (active || !item.assignees().isEmpty()) {
+				assignees.extractRenderState(graphics);
 			}
 			if (active) {
 				delete.extractRenderState(graphics);
@@ -347,36 +361,63 @@ final class TodoScreen extends PanelScreen {
 		}
 	}
 
-	private final class AssigneeButton extends AbstractButton {
+	private final class DoingButton extends AbstractButton {
 		private final TodoItem item;
 
-		AssigneeButton(TodoItem item) {
-			super(0, 0, FACE, FACE, label(item));
+		DoingButton(TodoItem item) {
+			super(0, 0, ItemRow.DOING_SIZE, ItemRow.DOING_SIZE,
+					Component.translatable(item.isDoing() ? "shared-todo.item.pause" : "shared-todo.item.start", item.text()));
+			this.item = item;
+			setTooltip(Tooltip.create(Component.translatable(item.isDoing() ? "shared-todo.item.pause.hint" : "shared-todo.item.start.hint")));
+		}
+
+		@Override
+		public void onPress(InputWithModifiers event) {
+			session.toggleDoing(item.id());
+		}
+
+		@Override
+		protected void extractContents(GuiGraphicsExtractor graphics) {
+			DoingIcon.extract(graphics, item.isDoing(), getX(), getY(), width, isHighlighted() || item.isDoing() ? WHITE : 0x90FFFFFF);
+		}
+
+		@Override
+		protected void updateWidgetNarration(NarrationElementOutput output) {
+			defaultButtonNarrationText(output);
+		}
+	}
+
+	private final class AssigneesButton extends AbstractButton {
+		private final TodoItem item;
+
+		AssigneesButton(TodoItem item) {
+			super(0, 0, ItemRow.FACES_WIDTH, FACE, label(item));
 			this.item = item;
 			setTooltip(Tooltip.create(getMessage()));
 		}
 
 		private static Component label(TodoItem item) {
-			return item.assignee().isEmpty()
-					? Component.translatable("shared-todo.item.claim")
-					: Component.translatable("shared-todo.item.assigned", item.assignee());
+			return item.assignees().isEmpty()
+					? Component.translatable("shared-todo.assign.title")
+					: Component.translatable("shared-todo.item.assigned", String.join(", ", item.assignees()));
 		}
 
 		@Override
 		public void onPress(InputWithModifiers event) {
-			session.toggleMine(item.id());
+			minecraft.gui.setScreen(new AssignScreen(TodoScreen.this, session, item.id()));
 		}
 
 		@Override
 		protected void extractContents(GuiGraphicsExtractor graphics) {
-			if (item.assignee().isEmpty()) {
-				graphics.blitSprite(GuiPipeline.TEXTURED, CLAIM.get(true, isHighlighted()), getX() - 2, getY() - 2, 16, 16);
+			if (item.assignees().isEmpty()) {
+				graphics.blitSprite(GuiPipeline.TEXTURED, ASSIGN.get(true, isHighlighted()), getRight() - 14, getY() - 2, 16, 16);
 				return;
 			}
 			if (isHighlighted()) {
-				graphics.outline(getX() - 1, getY() - 1, FACE + 2, FACE + 2, WHITE);
+				int faces = Math.min(item.assignees().size(), 3) * (FACE + 1) - 1;
+				graphics.outline(getRight() - faces - 1, getY() - 1, faces + 2, FACE + 2, WHITE);
 			}
-			PlayerFaces.extract(graphics, item.assignee(), getX(), getY(), FACE, item.isDone() ? 0x80FFFFFF : WHITE);
+			PlayerFaces.extractRow(graphics, item.assignees(), getRight(), getY(), FACE, item.isDone() ? 0x80FFFFFF : WHITE);
 		}
 
 		@Override

@@ -44,9 +44,10 @@ class ShareSessionTest {
 		share(a, b);
 		String id = a.session.add("ネザーに行く").id();
 		server.run(60);
-		b.session.toggleMine(id);
+		b.session.toggleDoing(id);
 		server.run(60);
-		assertEquals("Bob", a.board.item(id).assignee());
+		assertTrue(a.board.item(id).isDoing());
+		assertEquals(List.of("Bob"), a.board.item(id).assignees());
 		b.session.toggleDone(id);
 		server.run(60);
 		assertTrue(a.board.item(id).isDone());
@@ -54,6 +55,47 @@ class ShareSessionTest {
 		server.run(60);
 		assertTrue(b.board.items(TodoItem.State.DONE).isEmpty());
 		assertSame(a, b);
+	}
+
+	@Test
+	void 担当は何人でも付け外しでき作業中にしても変わらない() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		String id = a.session.add("屋根").id();
+		a.session.toggleAssignee(id, "Bob");
+		a.session.toggleAssignee(id, "Alice");
+		server.run(100);
+		b.session.toggleDoing(id);
+		server.run(100);
+		b.session.toggleDoing(id);
+		server.run(100);
+		assertEquals(List.of("Alice", "Bob"), b.board.item(id).assignees());
+		assertTrue(b.board.item(id).isOpen());
+		b.session.toggleAssignee(id, "Alice");
+		server.run(100);
+		assertEquals(List.of("Bob"), a.board.item(id).assignees());
+		assertSame(a, b);
+	}
+
+	@Test
+	void 担当が上限まで付いた長い項目も一通に収まる() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		String id = a.session.add("あ".repeat(TodoItem.MAX_TEXT)).id();
+		for (int i = 0; i < TodoItem.MAX_ASSIGNEES + 1; i++) {
+			a.session.toggleAssignee(id, "Player_Name_123" + i);
+		}
+		server.run(200);
+		assertEquals(TodoItem.MAX_ASSIGNEES, b.board.item(id).assignees().size());
+		assertSame(a, b);
+	}
+
+	@Test
+	void 前の版で保存した項目も読める() {
+		Board board = Board.fromLines(List.of("☐ 木を集める ‹abcde.2.mjq3k9zz.Steve›"));
+		assertEquals(List.of("Steve"), board.item("abcde").assignees());
 	}
 
 	@Test
@@ -245,7 +287,9 @@ class ShareSessionTest {
 		Player a = server.join("Alice", new Board());
 		Player b = server.join("Bob", new Board());
 		a.session.toggleDone(a.session.add("終わった項目").id());
-		a.session.toggleMine(a.session.add("担当のある項目").id());
+		String shared = a.session.add("担当のある項目").id();
+		a.session.toggleAssignee(shared, "Bob");
+		a.session.toggleDoing(shared);
 		a.session.delete(a.session.add("消した項目").id());
 		share(a, b);
 		a.session.invite("Carol", "どうぞ");

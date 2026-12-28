@@ -30,7 +30,8 @@ final class TodoHud implements HudElement {
 				|| minecraft.getDebugOverlay().showDebugScreen() || minecraft.gui.screen() instanceof PanelScreen) {
 			return;
 		}
-		List<TodoItem> items = new ArrayList<>(session.board().items(TodoItem.State.OPEN).reversed());
+		List<TodoItem> items = new ArrayList<>(session.board().items(TodoItem.State.DOING).reversed());
+		items.addAll(session.board().items(TodoItem.State.OPEN).reversed());
 		if (items.isEmpty()) {
 			return;
 		}
@@ -47,6 +48,9 @@ final class TodoHud implements HudElement {
 		for (String text : texts) {
 			content = Math.max(content, ICON + 4 + font.width(text));
 		}
+		if (shown.stream().anyMatch(item -> !item.assignees().isEmpty())) {
+			content += 6 + PlayerFaces.rowWidth(ICON);
+		}
 		int rows = 1 + shown.size() + (overflow ? 1 : 0);
 		int left = graphics.guiWidth() - MARGIN - 2 * PADDING - content;
 		int top = minecraft.player.getActiveEffects().isEmpty() ? MARGIN : EFFECTS_HEIGHT + MARGIN;
@@ -58,22 +62,27 @@ final class TodoHud implements HudElement {
 		for (int i = 0; i < shown.size(); i++) {
 			y += ROW;
 			TodoItem item = shown.get(i);
-			if (item.assignee().isEmpty()) {
-				graphics.outline(x + 1, y + 1, ICON - 2, ICON - 2, PanelScreen.GRAY);
+			if (item.isDoing()) {
+				DoingIcon.extract(graphics, true, x, y, ICON, PanelScreen.WHITE);
 			} else {
-				PlayerFaces.extract(graphics, item.assignee(), x, y, ICON, PanelScreen.WHITE);
+				graphics.outline(x + 1, y + 1, ICON - 2, ICON - 2, PanelScreen.GRAY);
 			}
-			boolean others = rank(item, session.self()) == 2;
+			boolean others = rank(item, session.self()) == 4;
 			graphics.text(font, texts.get(i), x + ICON + 4, y, others ? PanelScreen.GRAY : PanelScreen.WHITE);
+			PlayerFaces.extractRow(graphics, item.assignees(), x + content, y, ICON, PanelScreen.WHITE);
 		}
 		if (overflow) {
 			graphics.text(font, more, x, y + ROW, PanelScreen.GRAY);
 		}
 	}
 
-	/** ja: 自分の担当、担当なし、ほかの人の担当の順に並べる。 */
+	/** ja: 作業中のものを先に、そのあと自分の担当、担当なし、ほかの人の担当の順に並べる。 */
 	private static int rank(TodoItem item, String self) {
-		return item.assignee().equals(self) ? 0 : item.assignee().isEmpty() ? 1 : 2;
+		boolean mine = item.assignees().contains(self);
+		if (item.isDoing()) {
+			return mine ? 0 : 1;
+		}
+		return mine ? 2 : item.assignees().isEmpty() ? 3 : 4;
 	}
 
 	private static String fit(Font font, String text) {

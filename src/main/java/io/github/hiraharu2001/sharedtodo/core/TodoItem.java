@@ -1,13 +1,17 @@
 package io.github.hiraharu2001.sharedtodo.core;
 
+import java.util.List;
 import java.util.Locale;
 
-/** ja: assignee は担当者のプレイヤー名。担当がいなければ空文字。created は作成時刻（epoch ミリ秒）で、並び順に使う。 */
-public record TodoItem(String id, int rev, long created, State state, String assignee, String text) implements Entry {
+/** ja: assignees は担当者のプレイヤー名。created は作成時刻（epoch ミリ秒）で、並び順に使う。 */
+public record TodoItem(String id, int rev, long created, State state, List<String> assignees, String text) implements Entry {
 	public static final int MAX_TEXT = 60;
+	/** ja: 1 件が /msg の 1 通に必ず収まる人数。 */
+	public static final int MAX_ASSIGNEES = 8;
 
 	public enum State {
 		OPEN("☐"),
+		DOING("▶"),
 		DONE("☑"),
 		DELETED("✕");
 
@@ -27,6 +31,10 @@ public record TodoItem(String id, int rev, long created, State state, String ass
 		}
 	}
 
+	public TodoItem {
+		assignees = assignees.stream().distinct().sorted().toList();
+	}
+
 	@Override
 	public String key() {
 		return id;
@@ -36,18 +44,22 @@ public record TodoItem(String id, int rev, long created, State state, String ass
 		return state == State.OPEN;
 	}
 
+	public boolean isDoing() {
+		return state == State.DOING;
+	}
+
 	public boolean isDone() {
 		return state == State.DONE;
 	}
 
-	TodoItem next(State state, String assignee, String text) {
-		return new TodoItem(id, rev + 1, created, state, assignee, text);
+	TodoItem next(State state, List<String> assignees, String text) {
+		return new TodoItem(id, rev + 1, created, state, assignees, text);
 	}
 
 	@Override
 	public String encode() {
 		String body = text.isEmpty() ? "" : " " + text;
-		String tail = assignee.isEmpty() ? "" : "." + assignee;
+		String tail = assignees.isEmpty() ? "" : "." + String.join(",", assignees);
 		return String.format(Locale.ROOT, "%s%s ‹%s.%s.%s%s›", state.mark, body, id,
 				Integer.toString(rev, 36), Long.toString(created, 36), tail);
 	}
