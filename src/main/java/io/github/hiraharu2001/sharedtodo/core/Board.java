@@ -108,12 +108,52 @@ public final class Board {
 		return items;
 	}
 
+	/** ja: 項目のメモ。無ければ空文字。分割された残りがまだ届いていなければ、届いている先頭だけを返す。 */
+	public String note(String itemId) {
+		NotePart head = notePart(itemId, 0);
+		if (head == null) {
+			return "";
+		}
+		StringBuilder text = new StringBuilder(head.text());
+		for (int i = 1; i < head.total(); i++) {
+			NotePart part = notePart(itemId, i);
+			if (part == null || part.compareVersion(head) != 0) {
+				return text.append("…").toString();
+			}
+			text.append(part.text());
+		}
+		return text.toString();
+	}
+
+	NotePart notePart(String itemId, int index) {
+		return entries.get(NotePart.keyOf(itemId, index)) instanceof NotePart part ? part : null;
+	}
+
 	public boolean merge(Entry entry) {
 		if (!entry.supersedes(entries.get(entry.key()))) {
 			return false;
 		}
+		if (entry instanceof NotePart part) {
+			NotePart head = notePart(part.itemId(), 0);
+			if (part.index() > 0 && head != null && head.compareVersion(part) > 0) {
+				return false;
+			}
+			if (part.index() == 0) {
+				dropOldNoteParts(part);
+			}
+		}
 		entries.put(entry.key(), entry);
 		return true;
+	}
+
+	private void dropOldNoteParts(NotePart head) {
+		for (int i = 1; i < NotePart.MAX_PARTS; i++) {
+			NotePart part = notePart(head.itemId(), i);
+			if (part != null && head.compareVersion(part) > 0) {
+				entries.remove(part.key());
+				pending.values().forEach(keys -> keys.remove(part.key()));
+			}
+		}
 	}
 
 	void forgetMembersExcept(String self) {

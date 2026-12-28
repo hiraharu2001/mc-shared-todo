@@ -22,11 +22,13 @@ final class Wire {
 	private static final String DIGITS = "cdhjlmnqrvwxz268";
 	private static final int ID_DIGITS = 7;
 	private static final int TIME_DIGITS = 11;
+	private static final int NONCE_DIGITS = 4;
 
 	private static final Pattern TOKEN = Pattern.compile(
 			"([☐▶☑✕])([^‹›]*)‹([" + DIGITS + "]{20,26})(?: (\\w{1,16}(?:,\\w{1,16})*))?›"
 					+ "|‹([+-])(\\w{1,16}) (\\d{1,7})›"
-					+ "|‹(hello|hi|check|all|invite|n|ok|no)(?: ([^‹›]*))?›");
+					+ "|‹(hello|hi|check|all|invite|n|ok|no)(?: ([^‹›]*))?›"
+					+ "|✎ ([^‹›]*) ‹([" + DIGITS + "]{13,17}) (\\d)/(\\d)›");
 
 	sealed interface Token permits Data, Control {
 	}
@@ -54,8 +56,13 @@ final class Wire {
 				}
 			} else if (m.group(5) != null) {
 				tokens.add(new Data(new Member(m.group(6), Integer.parseInt(m.group(7)), m.group(5).equals("+"))));
-			} else {
+			} else if (m.group(8) != null) {
 				tokens.add(new Control(m.group(8), m.group(9) == null ? "" : m.group(9)));
+			} else {
+				NotePart part = notePart(m.group(10), decodeNumber(m.group(11)), Integer.parseInt(m.group(12)), Integer.parseInt(m.group(13)));
+				if (part.itemId().length() == 5 && part.isValid()) {
+					tokens.add(new Data(part));
+				}
 			}
 		}
 		return tokens;
@@ -72,8 +79,19 @@ final class Wire {
 		return new TodoItem(id, rev, created, TodoItem.State.ofMark(mark), assignees, text);
 	}
 
+	private static NotePart notePart(String line, String hex, int number, int total) {
+		String id = Long.toString(Long.parseLong(hex.substring(0, ID_DIGITS), 16), 36);
+		int nonce = Integer.parseInt(hex.substring(ID_DIGITS, ID_DIGITS + NONCE_DIGITS), 16);
+		int rev = Integer.parseInt(hex.substring(ID_DIGITS + NONCE_DIGITS), 16);
+		return new NotePart(id, rev, nonce, number - 1, total, NotePart.fromLine(line));
+	}
+
 	static String encode(Entry entry) {
 		return switch (entry) {
+			case NotePart part -> {
+				String hex = String.format(Locale.ROOT, "%07x%04x%x", Long.parseLong(part.itemId(), 36), part.nonce(), part.rev());
+				yield NotePart.MARK + " " + NotePart.toLine(part.text()) + " ‹" + encodeNumber(hex) + " " + (part.index() + 1) + "/" + part.total() + "›";
+			}
 			case Member member -> "‹" + (member.active() ? "+" : "-") + member.name() + " " + member.rev() + "›";
 			case TodoItem item -> {
 				String hex = String.format(Locale.ROOT, "%07x%011x%x", Long.parseLong(item.id(), 36), item.created(), item.rev());

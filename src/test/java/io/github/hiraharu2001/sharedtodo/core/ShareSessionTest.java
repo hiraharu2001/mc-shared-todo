@@ -425,6 +425,73 @@ class ShareSessionTest {
 	}
 
 	@Test
+	void 改行とURLを含む長いメモがそのまま届く() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		String id = a.session.add("建築").id();
+		String url = "https://ja.minecraft.wiki/w/" + "%E3%83%97".repeat(25) + "?a=1&b=2#top";
+		String note = "参考 @someone\n" + url + "\n\n" + "屋根はオークの階段で  2 段にする。".repeat(12);
+		a.session.setNote(id, note);
+		server.run(600);
+		assertEquals(note, b.board.note(id));
+		assertSame(a, b);
+	}
+
+	@Test
+	void メモは書き直しても消しても古い断片が残らない() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		String id = a.session.add("項目").id();
+		a.session.setNote(id, "長いメモ".repeat(120));
+		server.run(600);
+		b.session.setNote(id, "短いメモ");
+		server.run(300);
+		assertEquals("短いメモ", a.board.note(id));
+		assertSame(a, b);
+		a.session.delete(id);
+		server.run(300);
+		assertEquals("", b.board.note(id));
+		assertTrue(b.board.toLines().stream().noneMatch(line -> line.contains("メモ")));
+		assertSame(a, b);
+	}
+
+	@Test
+	void 不在のあいだに双方が書いたメモは混ざらずどちらかにそろう() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		String id = a.session.add("項目").id();
+		server.run(100);
+		server.quit(b);
+		server.run(20);
+		String fromAlice = "あ".repeat(500);
+		String fromBob = "い".repeat(300);
+		a.session.setNote(id, fromAlice);
+		b.session.setNote(id, fromBob);
+		server.filter = message -> message.hashCode() % 4 == 0;
+		b = server.join("Bob", b.board);
+		server.run(4000);
+		assertSame(a, b);
+		assertTrue(List.of(fromAlice, fromBob).contains(a.board.note(id)), a.board.note(id));
+	}
+
+	@Test
+	void メモを書いても項目の変更とぶつからない() {
+		Player a = server.join("Alice", new Board());
+		Player b = server.join("Bob", new Board());
+		share(a, b);
+		String id = a.session.add("項目").id();
+		server.run(100);
+		a.session.setNote(id, "メモ");
+		b.session.toggleDoing(id);
+		server.run(200);
+		assertTrue(a.board.item(id).isDoing());
+		assertEquals("メモ", b.board.note(id));
+	}
+
+	@Test
 	void 保存して読み直しても同じリストになる() {
 		Player a = server.join("Alice", new Board());
 		Player b = server.join("Bob", new Board());
@@ -434,10 +501,12 @@ class ShareSessionTest {
 		a.session.toggleDoing(shared);
 		a.session.delete(a.session.add("消した項目").id());
 		share(a, b);
+		a.session.setNote(shared, "1 行目\n  https://example.com/@me  \n".repeat(15));
 		a.session.invite("Carol", "どうぞ");
 		Board loaded = Board.fromLines(a.board.toLines());
 		assertEquals(a.board.digest(), loaded.digest());
 		assertEquals(a.board.invited(), loaded.invited());
+		assertEquals(a.board.note(shared), loaded.note(shared));
 	}
 
 	@Test

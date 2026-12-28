@@ -213,10 +213,22 @@ public final class ShareSession {
 		publish(item.next(item.state(), assignees, item.text()));
 	}
 
+	/** ja: 空文字を渡すとメモを消す。 */
+	public void setNote(String id, String rawText) {
+		String text = NotePart.cleanText(rawText);
+		if (board.item(id) == null || text.equals(board.note(id))) {
+			return;
+		}
+		NotePart head = board.notePart(id, 0);
+		int nonce = ThreadLocalRandom.current().nextInt(NotePart.MAX_NONCE + 1);
+		NotePart.split(id, head == null ? 1 : head.rev() + 1, nonce, text).forEach(this::publish);
+	}
+
 	public void delete(String id) {
 		TodoItem item = board.item(id);
 		if (item != null) {
 			publish(item.next(TodoItem.State.DELETED, List.of(), ""));
+			setNote(id, "");
 		}
 	}
 
